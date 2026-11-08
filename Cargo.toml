@@ -1,14 +1,16 @@
 [package]
 name = "portia-repl"
 description = "A typed binding REPL over one running portia graph: a probe of live rewiring through construct."
-version.workspace = true
-authors.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-repository.workspace = true
+version = "0.0.1"
+authors = ["Zefira Shannon"]
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
 publish = false
 
 [dependencies]
-portia = { workspace = true, features = ["derive"] }
-rustyline.workspace = true
+portia = { version = "0.0.1", features = ["derive"] }
+# Pinned to master: 18.0.1 holds a watch line printed just after a command
+# until the next keypress. Move to the first release after it. buffer-redux
+# keeps type-ahead from being dropped between readlines.
+rustyline = { git = "https://github.com/kkawakam/rustyline", rev = "05eb9200f178989ad504718179f11890cfe362c9", features = ["buffer-redux"] }
