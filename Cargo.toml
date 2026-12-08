@@ -8,6 +8,9 @@ rust-version = "1.85"
 license = "Apache-2.0"
 publish = false
 
+[workspace]
+members = ["docs/decisions/experiments"]
+
 [dependencies]
 portia = { version = "0.0.1", features = ["derive"] }
 # Pinned to master: 18.0.1 holds a watch line printed just after a command
