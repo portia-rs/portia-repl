@@ -4,7 +4,7 @@
 //! into the graph.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt;
 use std::rc::Rc;
 use std::task::Waker;
@@ -13,52 +13,13 @@ use std::time::Duration;
 use portia::Listener;
 
 use crate::clock::{Clock, WallClock};
-use crate::graph::{Command, Def, Graph, Made};
+use crate::env::{Binding, Env, Graphdef, Kind};
+use crate::graph::{Command, Def, Graph};
 use crate::read::{Form, read};
 use crate::registry::{self, Function};
-use crate::ty::{InputToken, Literal, Node, Type};
+use crate::ty::{Literal, Node, Type};
 
 mod commands;
-
-/// A name with a fixed [`Type`] and a [`Node`].
-struct Binding {
-    name: String,
-    ty: Type,
-    made: Made,
-    /// The definition as typed, for `graph`.
-    shown: String,
-    /// The bindings the definition names, for the cycle check.
-    uses: Vec<String>,
-    /// Whether a timer drives it.
-    ticks: bool,
-}
-
-impl Binding {
-    fn node(&self) -> Node {
-        match &self.made {
-            Made::Input(made) => made.0,
-            Made::Defined(made) => made.0,
-        }
-    }
-}
-
-/// A `defgraph`: a body that names only its parameters, checked and
-/// spliced in afresh at each call.
-struct Graphdef {
-    name: String,
-    params: Vec<String>,
-    body: Form,
-    /// The `defgraph` as typed, for `graph`.
-    shown: String,
-}
-
-impl Graphdef {
-    /// A call with its parameters for arguments, as `(g a b)`.
-    fn usage(&self) -> String {
-        let params: String = self.params.iter().map(|p| format!(" {p}")).collect();
-        format!("({}{params})", self.name)
-    }
-}
 
 /// What a symbol in an expression names: a binding, at the top, or a
 /// parameter, in a `defgraph`'s body, whose argument has the type given.
@@ -68,14 +29,10 @@ enum Scope<'a> {
     Body(&'a [String], &'a [Type]),
 }
 
-/// The REPL: one running graph, its bindings, and what it has printed.
+/// The REPL: one running graph, which holds the bindings in its [`Env`],
+/// and what it has printed.
 pub struct Repl {
     graph: Graph,
-    /// In definition order, for `graph`.
-    bindings: Vec<Binding>,
-    by_name: HashMap<String, usize>,
-    /// In definition order, for `graph`.
-    graphdefs: Vec<Graphdef>,
     watching: Vec<(String, Listener)>,
     out: Rc<RefCell<Vec<String>>>,
     clock: Box<dyn Clock>,
@@ -93,9 +50,6 @@ impl Repl {
     pub fn with_clock(clock: impl Clock + 'static) -> Repl {
         Repl {
             graph: Graph::new(),
-            bindings: Vec::new(),
-            by_name: HashMap::new(),
-            graphdefs: Vec::new(),
             watching: Vec::new(),
             out: Rc::default(),
             clock: Box::new(clock),
@@ -142,41 +96,51 @@ impl Repl {
         runtime.live_nodes()
     }
 
+    /// The namespace, sampled from the graph.
+    fn env(&self) -> &Env {
+        self.graph.env()
+    }
+
     fn say(&self, line: String) {
         self.out.borrow_mut().push(line);
     }
 
     /// `(input x 0)`: a new input whose type is the literal's.
     fn input(&mut self, name: &Form, literal: &Form) -> Checked<()> {
-        let name = self.fresh(name)?;
+        let name = self.fresh(name)?.to_string();
         let literal = literal_of(literal)?;
         let shown = format!("(input {literal})");
-        let ty = literal.ty();
-        let made = self.graph.make(Command::Input(literal));
-        self.bind(name, ty, made, shown, Vec::new());
+        self.graph.send(Command::Input {
+            name,
+            literal,
+            shown,
+        });
         Ok(())
     }
 
     /// `(tick t 1000)`: an `Int` input that a timer sets to 1, 2, 3, ...,
     /// one every 1000 ms, starting at 0.
     fn tick(&mut self, name: &Form, period: &Form) -> Checked<()> {
-        let name = self.fresh(name)?;
+        let name = self.fresh(name)?.to_string();
         let period = match period {
             Form::Literal(Literal::Int(ms)) if *ms > 0 => Duration::from_millis(*ms as u64),
             _ => return Err(format!("{period} is not a period in milliseconds")),
         };
-        let made = self.graph.make(Command::Input(Literal::Int(0)));
-        let Made::Input(input) = &made else {
-            unreachable!("portia-repl: an input command makes an input")
+        let shown = format!("(tick {})", period.as_millis());
+        self.graph.send(Command::Tick {
+            name: name.clone(),
+            shown,
+        });
+        let Some(Binding {
+            kind: Kind::Tick(input),
+            ..
+        }) = self.env().binding(&name)
+        else {
+            unreachable!("portia-repl: a tick command makes a tick")
         };
-        let InputToken::Int(input) = input.1 else {
-            unreachable!("portia-repl: an Int literal makes an Int input")
-        };
+        let input = *input;
         let remote = self.graph.runtime().remote_io();
         self.clock.start(period, remote, input);
-        let shown = format!("(tick {})", period.as_millis());
-        self.bind(name, Type::Int, made, shown, Vec::new());
-        self.bindings.last_mut().expect("just bound").ticks = true;
         Ok(())
     }
 
@@ -184,29 +148,31 @@ impl Repl {
     fn def(&mut self, name: &Form, definition: &Form) -> Checked<()> {
         let shown = definition.to_string();
         let bound = match name {
-            Form::Symbol(name) => self.by_name.get(name).copied(),
+            Form::Symbol(name) => self.env().binding(name),
             _ => None,
         };
-        let Some(i) = bound else {
-            let name = self.fresh(name)?;
-            let (ty, def) = self.check(definition, Scope::Top)?;
+        let Some(binding) = bound else {
+            let name = self.fresh(name)?.to_string();
+            let (_, def) = self.check(definition, Scope::Top)?;
             let uses = uses(definition);
-            let made = self.graph.make(Command::Define(def));
-            self.bind(name, ty, made, shown, uses);
+            self.graph.send(Command::Define {
+                name,
+                def,
+                shown,
+                uses,
+            });
             return Ok(());
         };
-        let binding = &self.bindings[i];
-        let Made::Defined(made) = &binding.made else {
+        let Kind::Defined(redefine) = binding.kind else {
             return Err(format!(
                 "{name} is an input, and an input cannot be redefined"
             ));
         };
-        let (redefine, ty) = (made.1, binding.ty);
+        let (name, ty) = (binding.name.clone(), binding.ty);
         let (new_ty, def) = self.check(definition, Scope::Top)?;
         let uses = uses(definition);
         // 3: no cycle, through the definitions the bindings have now.
-        let name = &binding.name;
-        if let Some(cycle) = self.cycle(name, &uses) {
+        if let Some(cycle) = self.cycle(&name, &uses) {
             return Err(format!(
                 "(def {name} {shown}) would make a cycle: {}",
                 cycle.join(" -> ")
@@ -217,9 +183,9 @@ impl Repl {
             return Err(format!("{name} is {ty}, and {shown} is {new_ty}"));
         }
         self.graph.redefine(redefine, def);
-        let binding = &mut self.bindings[i];
-        binding.shown = shown;
-        binding.uses = uses;
+        // The new cell went to the binding's own input; its record goes
+        // separately, until redefinitions are routed through the commands.
+        self.graph.send(Command::Describe { name, shown, uses });
         Ok(())
     }
 
@@ -229,7 +195,7 @@ impl Repl {
     /// before it, with their arities; its types are checked at each call.
     fn defgraph(&mut self, name: &Form, params: &Form, body: &Form) -> Checked<()> {
         if let Form::Symbol(name) = name
-            && self.graphdef(name).is_some()
+            && self.env().graphdef(name).is_some()
         {
             return Err(format!(
                 "{name} is a defgraph, and a defgraph cannot be redefined: \
@@ -255,12 +221,12 @@ impl Repl {
             names.push(param.clone());
         }
         self.shape(name, &names, body)?;
-        self.graphdefs.push(Graphdef {
+        self.graph.send(Command::Defgraph(Graphdef {
             name: name.to_string(),
             params: names,
             body: body.clone(),
             shown: format!("(defgraph {name} {params} {body})"),
-        });
+        }));
         Ok(())
     }
 
@@ -290,13 +256,11 @@ impl Repl {
     fn set(&mut self, name: &Form, literal: &Form) -> Checked<()> {
         let binding = self.lookup(name)?;
         let name = &binding.name;
-        let Made::Input(made) = &binding.made else {
-            return Err(format!("{name} is not an input"));
+        let input = match binding.kind {
+            Kind::Input(input) => input,
+            Kind::Tick(_) => return Err(format!("{name} is a tick, which its timer sets")),
+            Kind::Defined(_) => return Err(format!("{name} is not an input")),
         };
-        if binding.ticks {
-            return Err(format!("{name} is a tick, which its timer sets"));
-        }
-        let input = made.1;
         let ty = binding.ty;
         let literal = literal_of(literal)?;
         if literal.ty() != ty {
@@ -309,7 +273,7 @@ impl Repl {
     /// `(watch y)`: prints `y = value` now and at every step.
     fn watch(&mut self, name: &Form) -> Checked<()> {
         let binding = self.lookup(name)?;
-        let (name, node) = (binding.name.clone(), binding.node());
+        let (name, node) = (binding.name.clone(), binding.node);
         if self.watching.iter().any(|(watched, _)| *watched == name) {
             return Err(format!("already watching {name}"));
         }
@@ -345,10 +309,10 @@ impl Repl {
     /// `(graph)`: every defgraph, and every binding, its type and its
     /// definition.
     fn graph(&self) {
-        for graph in &self.graphdefs {
+        for graph in self.env().graphdefs() {
             self.say(graph.shown.clone());
         }
-        for binding in &self.bindings {
+        for binding in self.env().bindings() {
             self.say(format!(
                 "{} : {} = {}",
                 binding.name, binding.ty, binding.shown
@@ -371,7 +335,7 @@ impl Repl {
                 return match scope {
                     Scope::Top => {
                         let binding = self.lookup(definition)?;
-                        Ok((binding.ty, Def::Binding(binding.node())))
+                        Ok((binding.ty, Def::Binding(binding.node)))
                     }
                     Scope::Body(params, types) => match params.iter().position(|p| p == name) {
                         Some(i) => Ok((types[i], Def::Param(i))),
@@ -394,7 +358,7 @@ impl Repl {
             types.push(ty);
             checked.push(arg);
         }
-        if let Some(graph) = self.graphdef(function) {
+        if let Some(graph) = self.env().graphdef(function) {
             let (ty, body) = self
                 .check(&graph.body, Scope::Body(&graph.params, &types))
                 .map_err(|message| format!("in {definition}: {message}"))?;
@@ -436,7 +400,7 @@ impl Repl {
         // The signatures of one name share an arity.
         let arity = match registry::named(function).next() {
             Some(f) => f.params.len(),
-            None => match self.graphdef(function) {
+            None => match self.env().graphdef(function) {
                 Some(graph) => graph.params.len(),
                 None => return Err(format!("no function named {function}")),
             },
@@ -445,10 +409,6 @@ impl Repl {
             return Err(format!("{function} takes {arity} arguments, not {count}"));
         }
         Ok(())
-    }
-
-    fn graphdef(&self, name: &str) -> Option<&Graphdef> {
-        self.graphdefs.iter().find(|graph| graph.name == name)
     }
 
     /// The path from `name` back to itself, if a definition naming `uses`
@@ -473,7 +433,11 @@ impl Repl {
                 return true;
             }
             if seen.insert(next.clone()) {
-                let uses = &self.bindings[self.by_name[next]].uses;
+                let uses = &self
+                    .env()
+                    .binding(next)
+                    .expect("a binding uses only bindings")
+                    .uses;
                 if self.reaches(uses, target, path, seen) {
                     return true;
                 }
@@ -486,13 +450,10 @@ impl Repl {
     /// The binding a form names.
     fn lookup(&self, name: &Form) -> Checked<&Binding> {
         let found = match name {
-            Form::Symbol(name) => self.by_name.get(name),
+            Form::Symbol(name) => self.env().binding(name),
             _ => None,
         };
-        match found {
-            Some(&i) => Ok(&self.bindings[i]),
-            None => Err(format!("no binding named {name}")),
-        }
+        found.ok_or_else(|| format!("no binding named {name}"))
     }
 
     /// Checks that a form can name a new binding, and returns the name.
@@ -506,25 +467,13 @@ impl Repl {
         if let Some(what) = commands::reserved(name) {
             return Err(format!("{name} is {what}, and cannot be a name"));
         }
-        if self.by_name.contains_key(name) {
+        if self.env().binding(name).is_some() {
             return Err(format!("{name} is already bound"));
         }
-        if self.graphdef(name).is_some() {
+        if self.env().graphdef(name).is_some() {
             return Err(format!("{name} is a defgraph"));
         }
         Ok(name)
-    }
-
-    fn bind(&mut self, name: &str, ty: Type, made: Made, shown: String, uses: Vec<String>) {
-        self.by_name.insert(name.to_string(), self.bindings.len());
-        self.bindings.push(Binding {
-            name: name.to_string(),
-            ty,
-            made,
-            shown,
-            uses,
-            ticks: false,
-        });
     }
 }
 

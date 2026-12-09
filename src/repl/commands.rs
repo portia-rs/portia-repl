@@ -258,10 +258,11 @@ impl Repl {
             }
         }
         let mut lines = table(rows);
-        if !self.graphdefs.is_empty() {
+        let graphdefs = self.env().graphdefs();
+        if !graphdefs.is_empty() {
             lines.push(String::new());
             lines.extend(table(
-                self.graphdefs
+                graphdefs
                     .iter()
                     .map(|graph| vec![graph.usage(), "defgraph".to_string()]),
             ));
@@ -285,7 +286,7 @@ impl Repl {
             lines.extend(detail.iter().map(|line| line.to_string()));
             return Some(lines);
         }
-        let graph = self.graphdef(name)?;
+        let graph = self.env().graphdef(name)?;
         Some(vec![
             graph.usage(),
             String::new(),

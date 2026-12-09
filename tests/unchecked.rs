@@ -23,10 +23,10 @@ fn panic_message(f: impl FnOnce()) -> String {
 #[test]
 fn a_cycle_through_two_switches_panics_at_the_move_and_poisons_the_runtime() {
     let mut graph = Graph::new();
-    let (a, a_in) = int_input(&mut graph, 1);
+    let (a, a_in) = int_input(&mut graph, "a", 1);
     let one = || Def::Literal(Literal::Int(1));
-    let (x, x_redefine) = define(&mut graph, apply("add", vec![Def::Binding(a), one()]));
-    let (y, _) = define(&mut graph, apply("add", vec![Def::Binding(x), one()]));
+    let (x, x_redefine) = define(&mut graph, "x", apply("add", vec![Def::Binding(a), one()]));
+    let (y, _) = define(&mut graph, "y", apply("add", vec![Def::Binding(x), one()]));
     let message = panic_message(|| {
         graph.redefine(x_redefine, apply("add", vec![Def::Binding(y), one()]));
     });
@@ -37,9 +37,10 @@ fn a_cycle_through_two_switches_panics_at_the_move_and_poisons_the_runtime() {
 #[test]
 fn a_definition_of_another_type_panics_in_the_construct_and_poisons_the_runtime() {
     let mut graph = Graph::new();
-    let (a, a_in) = int_input(&mut graph, 1);
+    let (a, a_in) = int_input(&mut graph, "a", 1);
     let (_, b_redefine) = define(
         &mut graph,
+        "b",
         apply("add", vec![Def::Binding(a), Def::Literal(Literal::Int(1))]),
     );
     let message = panic_message(|| {

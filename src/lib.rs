@@ -23,6 +23,7 @@
 //! | `(help)` | List the help topics: `(help commands)`, `(help fns)`, `(help all)` and `(help name)`. |
 
 pub mod clock;
+pub mod env;
 pub mod graph;
 pub mod read;
 pub mod registry;

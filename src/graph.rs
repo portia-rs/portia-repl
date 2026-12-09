@@ -3,9 +3,10 @@
 //!
 //! Every command that adds nodes does so in a `construct` closure: the
 //! build makes one input of [`Command`]s and a construct over it.
-//! A command travels into the graph as an event, the closure builds what it
-//! says, and what it built comes back out as an event, anchored, which a
-//! listener leaves for [`Graph::make`] to pick up once `send` returns.
+//! A command travels into the graph as an event, carrying what the
+//! namespace records of it, the closure builds what it says, and an
+//! `accumulate` folds the result into the [`Env`] cell. Nothing comes back
+//! out: the REPL samples the `Env`.
 //!
 //! A defined binding is rebindable: its node is a `switch_cell` over a hold
 //! of its current definition, a cell of cells. The hold is fed by a
@@ -14,11 +15,9 @@
 //! takes it, and the switch moves to it at commit, in the one transaction.
 //! Dependents name the switch, never the definition behind it.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use portia::{BuildContext, Builder, Cell, Input, Runtime, Source};
 
-use portia::{Anchored, BuildContext, Builder, Cell, Input, Runtime, Source};
-
+use crate::env::{Binding, Change, Env, Graphdef, Kind};
 use crate::registry::Wire;
 use crate::ty::{InputToken, Literal, Node};
 
@@ -74,66 +73,75 @@ fn build_all(b: &mut BuildContext, defs: Vec<Def>, params: &[Node]) -> Vec<Node>
         .collect()
 }
 
-/// An event of the root construct: each makes a new binding.
+/// An event of the root construct, with what [`Env`] records of it.
 #[derive(Debug)]
 pub enum Command {
     /// An input cell starting at the literal.
-    Input(Literal),
+    Input {
+        name: String,
+        literal: Literal,
+        shown: String,
+    },
+    /// An `Int` input starting at 0, whose timer the REPL starts.
+    Tick { name: String, shown: String },
     /// A defined binding.
-    Define(Def),
-}
-
-/// What the root construct made, anchored, so that it survives the
-/// collection after its unit.
-pub enum Made {
-    /// An input's cell and its token.
-    Input(Anchored<(Node, InputToken)>),
-    /// A defined binding's cell, the switch, and the input its
-    /// redefinitions go to.
-    Defined(Anchored<(Node, Input<Def>)>),
+    Define {
+        name: String,
+        def: Def,
+        shown: String,
+        uses: Vec<String>,
+    },
+    /// A redefinition's new text and uses, once its definition has gone to
+    /// the binding's own input.
+    Describe {
+        name: String,
+        shown: String,
+        uses: Vec<String>,
+    },
+    /// A defgraph, which builds nothing.
+    Defgraph(Graphdef),
 }
 
 /// The running graph.
 pub struct Graph {
     runtime: Runtime,
     commands: Input<Command>,
-    made: Rc<RefCell<Option<Made>>>,
+    env: Cell<Env>,
 }
 
 impl Graph {
-    /// Builds the graph: an input of commands and the construct over it.
+    /// Builds the graph: an input of commands, the construct over it, and
+    /// the [`Env`] it folds into.
     pub fn new() -> Graph {
         let mut runtime = Runtime::local();
-        let (commands, made_events) = runtime.build(|b| {
+        let (commands, env) = runtime.build(|b| {
             let (commands, commands_in) = b.input::<Command>();
-            let made = commands.construct(b, make);
-            (commands_in, made)
+            let env =
+                commands
+                    .construct(b, make)
+                    .accumulate(b, Env::default(), |change, env: &Env| env.with(change));
+            (commands_in, env)
         });
-        let made = Rc::new(RefCell::new(None));
-        let slot = made.clone();
-        runtime
-            .listen(made_events, move |m| *slot.borrow_mut() = Some(m))
-            .keep();
         Graph {
             runtime,
             commands,
-            made,
+            env,
         }
     }
 
-    /// Runs one command as a transaction of its own, and returns what it
-    /// made.
-    pub fn make(&mut self, command: Command) -> Made {
+    /// Runs one command as a transaction of its own.
+    pub fn send(&mut self, command: Command) {
         self.runtime.send(self.commands, command);
-        self.made
-            .borrow_mut()
-            .take()
-            .expect("portia-repl: the construct fires once per command")
     }
 
     /// Redefines a binding: one send, so one transaction.
     pub fn redefine(&mut self, binding: Input<Def>, def: Def) {
         self.runtime.send(binding, def);
+    }
+
+    /// The namespace, as of the last transaction.
+    pub fn env(&self) -> &Env {
+        self.runtime.sample(self.env)
     }
 
     /// The runtime, for sends and listeners.
@@ -149,17 +157,43 @@ impl Default for Graph {
 }
 
 /// The root construct's closure.
-fn make(b: &mut BuildContext, command: Command) -> Made {
+fn make(b: &mut BuildContext, command: Command) -> Change {
+    let binding = |name, node: Node, kind, shown, uses| Binding {
+        name,
+        ty: node.ty(),
+        node,
+        kind,
+        shown,
+        uses,
+    };
     match command {
-        Command::Input(literal) => {
-            let made = literal.input(b);
-            Made::Input(b.anchor(made))
+        Command::Input {
+            name,
+            literal,
+            shown,
+        } => {
+            let (node, input) = literal.input(b);
+            Change::Bind(binding(name, node, Kind::Input(input), shown, Vec::new()))
         }
-        Command::Define(def) => {
+        Command::Tick { name, shown } => {
+            let (node, input) = Literal::Int(0).input(b);
+            let InputToken::Int(input) = input else {
+                unreachable!("portia-repl: an Int literal makes an Int input")
+            };
+            Change::Bind(binding(name, node, Kind::Tick(input), shown, Vec::new()))
+        }
+        Command::Define {
+            name,
+            def,
+            shown,
+            uses,
+        } => {
             let first = def.build(b);
-            let binding = bind_node(b, first);
-            Made::Defined(b.anchor(binding))
+            let (node, redefine) = bind_node(b, first);
+            Change::Bind(binding(name, node, Kind::Defined(redefine), shown, uses))
         }
+        Command::Describe { name, shown, uses } => Change::Describe { name, shown, uses },
+        Command::Defgraph(graph) => Change::Graphdef(graph),
     }
 }
 

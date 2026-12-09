@@ -17,9 +17,9 @@ fn int(n: i64) -> Def {
 #[test]
 fn redefinitions_sent_in_one_transaction_land_in_one_instant() {
     let mut graph = Graph::new();
-    let (a, a_in) = int_input(&mut graph, 1);
-    let (x, x_redefine) = define(&mut graph, apply("add", vec![Def::Binding(a), int(1)]));
-    let (y, y_redefine) = define(&mut graph, apply("mul", vec![Def::Binding(x), int(2)]));
+    let (a, a_in) = int_input(&mut graph, "a", 1);
+    let (x, x_redefine) = define(&mut graph, "x", apply("add", vec![Def::Binding(a), int(1)]));
+    let (y, y_redefine) = define(&mut graph, "y", apply("mul", vec![Def::Binding(x), int(2)]));
     let Node::IntCell(y_cell) = y else {
         unreachable!()
     };

@@ -12,7 +12,7 @@ use core::fmt;
 use portia::{BuildContext, Builder, Cell, Input, Runtime, Trace};
 
 /// The static description of a binding.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Trace)]
 pub enum Type {
     /// An `i64`.
     Int,
@@ -44,6 +44,15 @@ pub enum Node {
 }
 
 impl Node {
+    /// The cell's type.
+    pub fn ty(self) -> Type {
+        match self {
+            Node::IntCell(_) => Type::Int,
+            Node::BoolCell(_) => Type::Bool,
+            Node::StrCell(_) => Type::Str,
+        }
+    }
+
     /// The `Int` cell. The REPL checked the argument's [`Type`] before it
     /// sent the command, so any other arm is a bug in the checks; it panics
     /// in graph code, which poisons the runtime.
@@ -76,7 +85,7 @@ fn mismatch(wanted: Type, got: Node) -> ! {
 }
 
 /// A literal in a command: its syntax gives its [`Type`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Trace)]
 pub enum Literal {
     /// An integer, such as `-3`.
     Int(i64),
