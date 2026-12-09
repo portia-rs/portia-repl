@@ -26,6 +26,7 @@ mod check;
 pub mod clock;
 pub mod env;
 pub mod graph;
+mod interpret;
 pub mod read;
 pub mod registry;
 mod repl;

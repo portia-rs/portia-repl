@@ -186,7 +186,7 @@ pub(crate) fn reserved(name: &str) -> Option<&'static str> {
 
 /// One command: a list whose head names it, with the count of arguments
 /// it takes, checked against `env`.
-pub(super) fn interpret(env: &Env, form: &Form) -> Checked<Step> {
+pub(crate) fn interpret(env: &Env, form: &Form) -> Checked<Step> {
     let cannot = || format!("cannot read `{form}`: a command is a list, such as `(help)`");
     let Form::List(forms) = form else {
         return Err(cannot());

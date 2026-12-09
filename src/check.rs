@@ -183,7 +183,7 @@ pub(crate) fn fresh<'f>(env: &Env, name: &'f Form) -> Checked<&'f str> {
     if !identifier(name) {
         return Err(format!("{name} cannot be a name"));
     }
-    if let Some(what) = crate::repl::reserved(name) {
+    if let Some(what) = crate::interpret::reserved(name) {
         return Err(format!("{name} is {what}, and cannot be a name"));
     }
     if env.binding(name).is_some() {
