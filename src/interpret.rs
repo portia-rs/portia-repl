@@ -1,15 +1,16 @@
 //! What a line means: each command a function of the [`Env`] it checks
 //! against, returning the [`Step`] it asks for. Nothing here touches the
-//! graph, the clock or the output; [`Repl::perform`](crate::Repl::perform)
-//! does.
+//! graph, the clock or the output: the graph runs it in a snapshot of
+//! `Env`, and [`Repl::perform`](crate::Repl::perform) does the effects.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use crate::check::{
     Checked, Scope, check, cycle, fresh, identifier, literal_of, lookup, shape, uses,
 };
 use crate::env::{Env, Graphdef, Kind};
-use crate::graph::Command;
+use crate::graph::{Command, Effect};
 use crate::read::Form;
 use crate::registry;
 use crate::ty::{Literal, Node};
@@ -18,15 +19,44 @@ mod commands;
 
 pub(crate) use commands::{interpret, reserved};
 
-/// What a checked line asks for, decided against the [`Env`] alone and
-/// done by [`Repl::perform`](crate::Repl::perform). Plain data: in 2b it is what comes out of
-/// the check's snapshot of `Env`.
+/// Parts a checked line into what the graph builds and what the REPL does.
+pub(crate) fn split(checked: Checked<Step>) -> (Option<Rc<Command>>, Option<Effect>) {
+    let step = match checked {
+        Ok(step) => step,
+        Err(message) => return (None, Some(Effect::Error(message))),
+    };
+    match step {
+        Step::Send(command) => (Some(Rc::new(command)), None),
+        Step::Tick {
+            name,
+            shown,
+            period,
+        } => (
+            Some(Rc::new(Command::Tick {
+                name: name.clone(),
+                shown,
+            })),
+            Some(Effect::StartTimer { name, period }),
+        ),
+        Step::Say(lines) => (None, Some(Effect::Say(lines))),
+        Step::Watch { name, node } => (None, Some(Effect::Watch { name, node })),
+        Step::Unwatch(name) => (None, Some(Effect::Unwatch(name))),
+    }
+}
+
+/// What a checked line asks for, decided against the [`Env`] alone. The
+/// graph runs [`interpret`] in a snapshot of `Env`, and [`split`] parts its
+/// result into a command for the graph and an [`Effect`] for the REPL.
 pub(crate) enum Step {
     /// A command for the graph: `input`, `def`, `set` and `defgraph`.
     Send(Command),
-    /// A tick's command, and the period of the timer to start once the
-    /// graph has built its input.
-    Tick { command: Command, period: Duration },
+    /// A tick: a command for the graph to build its input, and a timer for
+    /// the REPL to start.
+    Tick {
+        name: String,
+        shown: String,
+        period: Duration,
+    },
     /// Lines to print: `help` and `graph`.
     Say(Vec<String>),
     /// A listener to add on a binding's node, printing as `name`.
@@ -57,7 +87,8 @@ fn tick(env: &Env, name: &Form, period: &Form) -> Checked<Step> {
     };
     let shown = format!("(tick {})", period.as_millis());
     Ok(Step::Tick {
-        command: Command::Tick { name, shown },
+        name,
+        shown,
         period,
     })
 }

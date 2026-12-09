@@ -11,11 +11,6 @@ use std::time::Duration;
 use portia::{Input, RemoteIo};
 use portia_repl::Repl;
 use portia_repl::clock::Clock;
-use portia_repl::env::Kind;
-use portia_repl::graph::{Command, Def, Graph};
-use portia_repl::registry;
-use portia_repl::route::Key;
-use portia_repl::ty::{Literal, Node};
 
 /// A script step that fires every timer once and pumps, in place of a
 /// command.
@@ -101,47 +96,4 @@ impl Ticks {
     pub fn timers(&self) -> usize {
         self.0.borrow().len()
     }
-}
-
-/// A registry function over arguments, for driving the graph API past the
-/// REPL.
-pub fn apply(function: &str, args: Vec<Def>) -> Def {
-    Def::Apply(registry::named(function).next().unwrap().wire, args)
-}
-
-/// A new defined binding called `name`, which the graph's `Env` keeps: its
-/// node, and the key its redefinitions are routed by.
-pub fn define(graph: &mut Graph, name: &str, def: Def) -> (Node, Key) {
-    graph.send(Command::Define {
-        name: name.to_string(),
-        def,
-        shown: String::new(),
-        uses: Vec::new(),
-    });
-    let binding = graph.env().binding(name).expect("just defined");
-    match binding.kind {
-        Kind::Defined(key) => (binding.node, key),
-        _ => unreachable!(),
-    }
-}
-
-/// Redefines the binding `name` past the REPL's checks.
-pub fn redefine(graph: &mut Graph, name: &str, key: Key, def: Def) {
-    graph.send(Command::Redefine {
-        name: name.to_string(),
-        key,
-        def,
-        shown: String::new(),
-        uses: Vec::new(),
-    });
-}
-
-/// A new `Int` input called `name`, which the graph's `Env` keeps.
-pub fn int_input(graph: &mut Graph, name: &str, n: i64) -> Node {
-    graph.send(Command::Input {
-        name: name.to_string(),
-        literal: Literal::Int(n),
-        shown: String::new(),
-    });
-    graph.env().binding(name).expect("just declared").node
 }

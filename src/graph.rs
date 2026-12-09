@@ -1,11 +1,13 @@
-//! The Portia side: the one running graph, and the `construct` that every
-//! command which adds nodes goes through.
+//! The Portia side: the one running graph, which checks each form, and the
+//! `construct` that every command which adds nodes goes through.
 //!
-//! The build makes one input of [`Command`]s, shared, a [`Router`] over it,
-//! and a construct over it. A command travels into the graph as an event,
-//! carrying what the namespace records of it, the closure builds what it
-//! says, and an `accumulate_mut` folds the result into the [`Env`] state,
-//! in place. Nothing comes back out: the REPL samples the `Env`.
+//! The build makes one input of forms. Each is checked in a snapshot of the
+//! [`Env`] state, which parts it into a [`Command`] for the graph and an
+//! [`Effect`] for the REPL. The commands are shared, with a [`Router`] and a
+//! construct over them. A command carries what the namespace records of it,
+//! the closure builds what it says, and an `accumulate_mut` folds the result
+//! into `Env`, in place, closed as a loop back into the snapshot. The
+//! effects come out on a stream, which a listener buffers for the REPL.
 //!
 //! Each binding that changes after it's made selects its own key from the
 //! router: an input's selects its sets, and a defined binding's its
@@ -16,11 +18,15 @@
 //! in the transaction that also records it in `Env`. Dependents name the
 //! switch, never the definition behind it.
 
+use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use portia::{BuildContext, Builder, Cell, Input, Runtime, Source, State, Stream};
 
 use crate::env::{Binding, Change, Env, Graphdef, Kind};
+use crate::interpret::{interpret, split};
+use crate::read::Form;
 use crate::registry::Wire;
 use crate::route::{Key, Router};
 use crate::ty::{Literal, Node};
@@ -119,38 +125,70 @@ impl Command {
     }
 }
 
-/// The running graph.
+/// What a line asks of the world outside the graph, which the REPL does
+/// after the line's transaction.
+#[derive(Debug)]
+pub enum Effect {
+    /// Lines to print.
+    Say(Vec<String>),
+    /// Why the line was refused. Nothing was built.
+    Error(String),
+    /// A timer for the tick `name`, whose input the graph has built.
+    StartTimer { name: String, period: Duration },
+    /// A listener to add on a binding's node, printing as `name`.
+    Watch { name: String, node: Node },
+    /// The listener on `name` to remove.
+    Unwatch(String),
+}
+
+/// The running graph: forms in, effects out.
 pub struct Graph {
     runtime: Runtime,
-    commands: Input<Rc<Command>>,
+    forms: Input<Form>,
     env: State<Env>,
+    effects: Rc<RefCell<Vec<Effect>>>,
 }
 
 impl Graph {
-    /// Builds the graph: an input of commands, the router and construct
-    /// over it, and the [`Env`] it folds into.
+    /// Builds the graph: an input of forms, the check in a snapshot of
+    /// [`Env`], the router and construct over the commands it passes, and
+    /// the `Env` they fold into, closed as a loop back into the snapshot.
     pub fn new() -> Graph {
         let mut runtime = Runtime::local();
-        let (commands, env) = runtime.build(|b| {
-            let (commands, commands_in) = b.input::<Rc<Command>>();
-            let commands = commands.share(b);
+        let (forms, env, effects) = runtime.build(|b| {
+            let (forms, forms_in) = b.input::<Form>();
+            let (env, env_loop) = b.state_loop::<Env>();
+            let (commands, effects) = forms
+                .snapshot(env, |form, env: &Env| split(interpret(env, &form)))
+                .unzip(b);
+            let commands = commands.filter_map(|command| command).share(b);
             let router = Router::new(commands, Command::key);
-            let env = commands
+            let next = commands
                 .construct(b, move |b, command| make(b, &router, &command))
                 .filter_map(|change| change)
                 .accumulate_mut(b, Env::default(), |change, env: &mut Env| env.apply(change));
-            (commands_in, env)
+            env_loop.close(b, next);
+            let effects = effects.filter_map(|effect| effect).node(b);
+            (forms_in, env, effects)
         });
+        let buffer: Rc<RefCell<Vec<Effect>>> = Rc::default();
+        let into = buffer.clone();
+        runtime
+            .listen(effects, move |effect| into.borrow_mut().push(effect))
+            .keep();
         Graph {
             runtime,
-            commands,
+            forms,
             env,
+            effects: buffer,
         }
     }
 
-    /// Runs one command as a transaction of its own.
-    pub fn send(&mut self, command: Command) {
-        self.runtime.send(self.commands, Rc::new(command));
+    /// Runs one form as a transaction of its own, and returns what it asks
+    /// the REPL to do.
+    pub fn send(&mut self, form: Form) -> Vec<Effect> {
+        self.runtime.send(self.forms, form);
+        self.effects.take()
     }
 
     /// The namespace, as of the last transaction.

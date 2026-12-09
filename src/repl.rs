@@ -1,7 +1,7 @@
-//! The REPL layer: reads a command, checks it against [`Type`](crate::ty::Type) tags and
-//! the binding namespace, and only then touches the graph. It never handles
-//! a binding's value; a literal in a command is the one value it carries,
-//! into the graph.
+//! The REPL layer: reads a line, sends its form to the graph, which checks
+//! it against [`Type`](crate::ty::Type) tags and the binding namespace,
+//! and does the effects that come back. It never handles a binding's value;
+//! a literal in a command is the one value it carries, into the graph.
 
 use std::cell::RefCell;
 use std::fmt;
@@ -13,8 +13,7 @@ use portia::Listener;
 use crate::check::Checked;
 use crate::clock::{Clock, WallClock};
 use crate::env::{Binding, Env, Kind};
-use crate::graph::{Command, Graph};
-use crate::interpret::{Step, interpret};
+use crate::graph::{Effect, Graph};
 use crate::read::read;
 use crate::ty::Node;
 
@@ -64,13 +63,15 @@ impl Repl {
 
     /// Runs one line, and returns what it printed, watch lines included.
     pub fn run(&mut self, line: &str) -> Vec<String> {
-        let result = match read(line) {
-            Ok(None) => Ok(()),
-            Ok(Some(form)) => interpret(self.env(), &form).and_then(|step| self.perform(step)),
-            Err(message) => Err(message),
+        let effects = match read(line) {
+            Ok(None) => Vec::new(),
+            Ok(Some(form)) => self.graph.send(form),
+            Err(message) => vec![Effect::Error(message)],
         };
-        if let Err(message) = result {
-            self.say(format!("error: {message}"));
+        for effect in effects {
+            if let Err(message) = self.perform(effect) {
+                self.say(format!("error: {message}"));
+            }
         }
         self.out.take()
     }
@@ -92,18 +93,13 @@ impl Repl {
         self.out.borrow_mut().push(line);
     }
 
-    /// Does what a checked line asks for: the one place a line touches the
-    /// graph, the clock, the listeners or the output. A watch is checked
+    /// Does what a line's transaction asked for: the one place a line
+    /// touches the clock, the listeners or the output. A watch is checked
     /// against the watches here, since they are not in [`Env`].
-    fn perform(&mut self, step: Step) -> Checked<()> {
-        match step {
-            Step::Send(command) => self.graph.send(command),
-            Step::Tick { command, period } => {
-                let Command::Tick { name, .. } = &command else {
-                    unreachable!("portia-repl: a tick step carries a tick command")
-                };
-                let name = name.clone();
-                self.graph.send(command);
+    fn perform(&mut self, effect: Effect) -> Checked<()> {
+        match effect {
+            Effect::Error(message) => return Err(message),
+            Effect::StartTimer { name, period } => {
                 let Some(Binding {
                     kind: Kind::Tick(input),
                     ..
@@ -115,8 +111,8 @@ impl Repl {
                 let remote = self.graph.runtime().remote_io();
                 self.clock.start(period, remote, input);
             }
-            Step::Say(lines) => lines.into_iter().for_each(|line| self.say(line)),
-            Step::Watch { name, node } => {
+            Effect::Say(lines) => lines.into_iter().for_each(|line| self.say(line)),
+            Effect::Watch { name, node } => {
                 if self.watching.iter().any(|(watched, _)| *watched == name) {
                     return Err(format!("already watching {name}"));
                 }
@@ -132,7 +128,7 @@ impl Repl {
                 };
                 self.watching.push((name, listener));
             }
-            Step::Unwatch(name) => {
+            Effect::Unwatch(name) => {
                 let Some(i) = self
                     .watching
                     .iter()
