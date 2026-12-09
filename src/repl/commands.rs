@@ -1,4 +1,4 @@
-//! The commands: the table [`Repl::command`] dispatches through, and the
+//! The commands: the table [`interpret`] dispatches through, and the
 //! help each command and function shows. Help is written as Markdown:
 //! parameter names and code in backticks, examples indented four spaces.
 //!
@@ -11,7 +11,7 @@ use crate::registry::{self, Function};
 use crate::check::{Checked, signature};
 use crate::env::Env;
 
-use super::Repl;
+use super::{Step, def, defgraph, graph, input, set, tick, unwatch, watch};
 
 /// A command, its help, and what runs it.
 pub(super) struct Spec {
@@ -25,7 +25,7 @@ pub(super) struct Spec {
     /// The fewest and the most arguments it takes.
     arity: (usize, usize),
     /// Runs it, with a count of arguments in `arity`.
-    run: fn(&mut Repl, &[Form]) -> Checked<()>,
+    run: fn(&Env, &[Form]) -> Checked<Step>,
 }
 
 const COMMANDS: &[Spec] = &[
@@ -43,7 +43,7 @@ const COMMANDS: &[Spec] = &[
             "    (input greeting \"hi\")",
         ],
         arity: (2, 2),
-        run: |repl, args| repl.input(&args[0], &args[1]),
+        run: |env, args| input(env, &args[0], &args[1]),
     },
     Spec {
         name: "tick",
@@ -57,7 +57,7 @@ const COMMANDS: &[Spec] = &[
             "    (tick t 1000)",
         ],
         arity: (2, 2),
-        run: |repl, args| repl.tick(&args[0], &args[1]),
+        run: |env, args| tick(env, &args[0], &args[1]),
     },
     Spec {
         name: "set",
@@ -70,7 +70,7 @@ const COMMANDS: &[Spec] = &[
             "    (set n 5)",
         ],
         arity: (2, 2),
-        run: |repl, args| repl.set(&args[0], &args[1]),
+        run: |env, args| set(env, &args[0], &args[1]),
     },
     Spec {
         name: "def",
@@ -89,7 +89,7 @@ const COMMANDS: &[Spec] = &[
             "    (def label (if (eq (mod x 3) 0) \"Fizz\" (str x)))",
         ],
         arity: (2, 2),
-        run: |repl, args| repl.def(&args[0], &args[1]),
+        run: |env, args| def(env, &args[0], &args[1]),
     },
     Spec {
         name: "defgraph",
@@ -106,7 +106,7 @@ const COMMANDS: &[Spec] = &[
             "    (def fizz (word-for-mod-n x 3 \"Fizz\"))",
         ],
         arity: (3, 3),
-        run: |repl, args| repl.defgraph(&args[0], &args[1], &args[2]),
+        run: |env, args| defgraph(env, &args[0], &args[1], &args[2]),
     },
     Spec {
         name: "watch",
@@ -118,7 +118,7 @@ const COMMANDS: &[Spec] = &[
             "    (watch label)",
         ],
         arity: (1, 1),
-        run: |repl, args| repl.watch(&args[0]),
+        run: |env, args| watch(env, &args[0]),
     },
     Spec {
         name: "unwatch",
@@ -131,7 +131,7 @@ const COMMANDS: &[Spec] = &[
             "    (unwatch label)",
         ],
         arity: (1, 1),
-        run: |repl, args| repl.unwatch(&args[0]),
+        run: |env, args| unwatch(env, &args[0]),
     },
     Spec {
         name: "graph",
@@ -142,10 +142,7 @@ const COMMANDS: &[Spec] = &[
             "`name : Type = definition`, in the order they were made.",
         ],
         arity: (0, 0),
-        run: |repl, _| {
-            repl.graph();
-            Ok(())
-        },
+        run: |env, _| Ok(graph(env)),
     },
     Spec {
         name: "help",
@@ -158,7 +155,7 @@ const COMMANDS: &[Spec] = &[
             "reserved, so no binding or defgraph can take them.",
         ],
         arity: (0, 1),
-        run: |repl, args| repl.help(args.first()),
+        run: |env, args| help(env, args.first()),
     },
 ];
 
@@ -187,70 +184,60 @@ pub(crate) fn reserved(name: &str) -> Option<&'static str> {
     }
 }
 
-impl Repl {
-    /// One command: a list whose head names it, with the count of
-    /// arguments it takes.
-    pub(super) fn command(&mut self, form: &Form) -> Checked<()> {
-        let cannot = || format!("cannot read `{form}`: a command is a list, such as `(help)`");
-        let Form::List(forms) = form else {
-            return Err(cannot());
+/// One command: a list whose head names it, with the count of arguments
+/// it takes, checked against `env`.
+pub(super) fn interpret(env: &Env, form: &Form) -> Checked<Step> {
+    let cannot = || format!("cannot read `{form}`: a command is a list, such as `(help)`");
+    let Form::List(forms) = form else {
+        return Err(cannot());
+    };
+    let Some((Form::Symbol(head), args)) = forms.split_first() else {
+        return Err(cannot());
+    };
+    let Some(command) = COMMANDS.iter().find(|command| command.name == head) else {
+        return Err(format!(
+            "no command named {head}; `(help commands)` lists them"
+        ));
+    };
+    let (fewest, most) = command.arity;
+    if !(fewest..=most).contains(&args.len()) {
+        let takes = if fewest == most {
+            fewest.to_string()
+        } else {
+            format!("{fewest} or {most}")
         };
-        let Some((Form::Symbol(head), args)) = forms.split_first() else {
-            return Err(cannot());
-        };
-        let Some(command) = COMMANDS.iter().find(|command| command.name == head) else {
-            return Err(format!(
-                "no command named {head}; `(help commands)` lists them"
-            ));
-        };
-        let (fewest, most) = command.arity;
-        if !(fewest..=most).contains(&args.len()) {
-            let takes = if fewest == most {
-                fewest.to_string()
-            } else {
-                format!("{fewest} or {most}")
-            };
-            return Err(format!(
-                "{head} takes {takes} arguments, not {}: {}",
-                args.len(),
-                command.usage
-            ));
-        }
-        (command.run)(self, args)
+        return Err(format!(
+            "{head} takes {takes} arguments, not {}: {}",
+            args.len(),
+            command.usage
+        ));
     }
+    (command.run)(env, args)
+}
 
-    /// `(help)`, `(help commands)`, `(help fns)`, `(help all)` or
-    /// `(help name)`.
-    fn help(&mut self, topic: Option<&Form>) -> Checked<()> {
-        let Some(topic) = topic else {
-            self.say_all(table(INDEX.map(|row| row.map(String::from))));
-            return Ok(());
-        };
-        let Form::Symbol(name) = topic else {
-            return Err(format!("{topic} is not a topic; `(help)` lists them"));
-        };
-        let lines = match name.as_str() {
-            "commands" => commands(),
-            "fns" => fns(self.env()),
-            "all" => {
-                let mut lines = commands();
-                lines.push(String::new());
-                lines.extend(fns(self.env()));
-                lines
-            }
-            name => detail(self.env(), name).ok_or_else(|| {
-                format!("no command or function named {name}; `(help)` lists the topics")
-            })?,
-        };
-        self.say_all(lines);
-        Ok(())
-    }
-
-    fn say_all(&self, lines: Vec<String>) {
-        for line in lines {
-            self.say(line);
+/// `(help)`, `(help commands)`, `(help fns)`, `(help all)` or
+/// `(help name)`.
+fn help(env: &Env, topic: Option<&Form>) -> Checked<Step> {
+    let Some(topic) = topic else {
+        return Ok(Step::Say(table(INDEX.map(|row| row.map(String::from)))));
+    };
+    let Form::Symbol(name) = topic else {
+        return Err(format!("{topic} is not a topic; `(help)` lists them"));
+    };
+    let lines = match name.as_str() {
+        "commands" => commands(),
+        "fns" => fns(env),
+        "all" => {
+            let mut lines = commands();
+            lines.push(String::new());
+            lines.extend(fns(env));
+            lines
         }
-    }
+        name => detail(env, name).ok_or_else(|| {
+            format!("no command or function named {name}; `(help)` lists the topics")
+        })?,
+    };
+    Ok(Step::Say(lines))
 }
 
 /// The registry's functions, then the defgraphs, apart.
