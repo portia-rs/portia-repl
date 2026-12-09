@@ -123,10 +123,12 @@ on one shared stream. Each binding calls `select_fresh` once, when it's built,
 and stores its key in `Env`. The checker resolves a name to a key by
 snapshotting `Env`, and tags the command with it. Keys are ids, not names.
 
-**The checker tags each command `New` or `Redefine`.** A binding's select is
-built at the instant of the command that creates it, so it sees that command.
-It matches only `Redefine` of its own key, so the first definition is built
-once, not twice.
+**Minting keys is what keeps the first definition from being built twice.**
+A binding's select is built at the instant of the command that creates it, so
+it sees that command. But that command can't carry the binding's key, which
+doesn't exist until the select mints it, so no event reaches a select at the
+instant it's built. Commands are shaped `Define` or `Redefine` because they
+carry different things, not to guard against this.
 
 **The router is filter-backed until Portia has one.** The REPL reaches it only
 through `route` and `select_fresh`, so Portia's version replaces one file. The
@@ -184,12 +186,21 @@ What it costs:
   filter clones an `Rc`, until Portia has a router.
 - **`accumulate` clones `Env` on every change.** `accumulate_mut` closed into
   a `state_loop` should avoid that. It's untested.
+- **The graph API loses atomic redefinition of several bindings.** Each
+  binding had an `Input<Def>` of its own, so one transaction could send to
+  several, and they landed in one instant. Routed, every redefinition is a
+  send to the one command input, and a second send to it in one transaction
+  panics. The REPL's surface never used this, and `tests/graph_api.rs`, which
+  tested it, is dropped. A multi-command form, such as `(do …)`, would bring
+  it back with a coalescing command input whose events the router dispatches
+  one by one, if one ever earns it.
 - **Tests change.** The transcript tests stay as they are, and they're what
-  keeps this honest. `tests/graph_api.rs` and the helpers in `tests/common`
-  reach past `Repl` into `Graph`, `Made` and `InputToken`, and are rewritten.
-  The harness's `ManualClock` survives, since `Clock::start` doesn't change.
-  About a dozen tests assert exact node counts, and routing changes them; each
-  changed count is explained in the commit that changes it.
+  keeps this honest. The helpers in `tests/common` reach past `Repl` into
+  `Graph`, `Made` and `InputToken`, and are rewritten. The harness's
+  `ManualClock` survives, since `Clock::start` doesn't change. About a dozen
+  tests assert exact node counts. Neither `Env` as a cell nor routing changes
+  them: a binding is still four nodes, with its select where its `Input<Def>`
+  was, and an input still two.
 - **A timer outlives its binding unless something stops it.** A tick for a
   binding dropped from `Env` is a send to a collected input, which panics a
   debug build at the next pump. It can't happen yet, since no command drops a

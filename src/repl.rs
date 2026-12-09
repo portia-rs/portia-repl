@@ -163,7 +163,7 @@ impl Repl {
             });
             return Ok(());
         };
-        let Kind::Defined(redefine) = binding.kind else {
+        let Kind::Defined(key) = binding.kind else {
             return Err(format!(
                 "{name} is an input, and an input cannot be redefined"
             ));
@@ -182,10 +182,13 @@ impl Repl {
         if new_ty != ty {
             return Err(format!("{name} is {ty}, and {shown} is {new_ty}"));
         }
-        self.graph.redefine(redefine, def);
-        // The new cell went to the binding's own input; its record goes
-        // separately, until redefinitions are routed through the commands.
-        self.graph.send(Command::Describe { name, shown, uses });
+        self.graph.send(Command::Redefine {
+            name,
+            key,
+            def,
+            shown,
+            uses,
+        });
         Ok(())
     }
 
@@ -252,12 +255,12 @@ impl Repl {
         }
     }
 
-    /// `(set x 5)`: a send to an input.
+    /// `(set x 5)`: a value for an input, routed to it by its key.
     fn set(&mut self, name: &Form, literal: &Form) -> Checked<()> {
         let binding = self.lookup(name)?;
         let name = &binding.name;
-        let input = match binding.kind {
-            Kind::Input(input) => input,
+        let key = match binding.kind {
+            Kind::Input(key) => key,
             Kind::Tick(_) => return Err(format!("{name} is a tick, which its timer sets")),
             Kind::Defined(_) => return Err(format!("{name} is not an input")),
         };
@@ -266,7 +269,7 @@ impl Repl {
         if literal.ty() != ty {
             return Err(format!("{name} is {ty}, and {literal} is {}", literal.ty()));
         }
-        input.send(self.graph.runtime(), literal);
+        self.graph.send(Command::Set { key, literal });
         Ok(())
     }
 

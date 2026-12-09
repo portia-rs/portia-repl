@@ -28,6 +28,7 @@ pub mod graph;
 pub mod read;
 pub mod registry;
 mod repl;
+pub mod route;
 pub mod ty;
 
 pub use repl::Repl;

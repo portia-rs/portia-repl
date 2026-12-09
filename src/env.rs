@@ -8,9 +8,9 @@ use std::collections::HashMap;
 
 use portia::{Input, Trace};
 
-use crate::graph::Def;
 use crate::read::Form;
-use crate::ty::{InputToken, Node, Type};
+use crate::route::Key;
+use crate::ty::{Node, Type};
 
 /// Every binding and defgraph, in the order they were made.
 #[derive(Clone, Default, Trace)]
@@ -78,12 +78,12 @@ pub struct Binding {
 /// How a binding changes once it's made.
 #[derive(Clone, Copy, Trace)]
 pub enum Kind {
-    /// `set` sends to it.
-    Input(InputToken),
+    /// `set` sends to it, routed by its key.
+    Input(Key),
     /// Its timer sends to it.
     Tick(Input<i64>),
-    /// `def` redefines it.
-    Defined(Input<Def>),
+    /// `def` redefines it, routed by its key.
+    Defined(Key),
 }
 
 /// A `defgraph`: a body that names only its parameters, checked and
@@ -109,9 +109,8 @@ impl Graphdef {
 pub(crate) enum Change {
     /// A new binding.
     Bind(Binding),
-    /// A redefinition's new text and uses. Its new cell goes to the
-    /// binding's own input, which only its construct reads, so the record
-    /// comes separately.
+    /// A redefinition's new text and uses. Its new cell is built by the
+    /// binding's own construct, in the same transaction.
     Describe {
         name: String,
         shown: String,
