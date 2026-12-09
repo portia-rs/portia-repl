@@ -9,7 +9,9 @@
 //!
 //! What it shows: the bindings survive collection because `Env` is traced;
 //! dropping one from `Env` frees its node; errors come out as a stream;
-//! and none of it depends on the order nodes evaluate in.
+//! and none of it depends on the order nodes evaluate in. All of it runs
+//! again with `accumulate_mut` closed into a `state_loop`, which changes
+//! `Env` in place instead of cloning it, and must print the same.
 //!
 //! **A timer's own `Input`, with `Env` holding its cell.** A construct
 //! builds an input cell, puts the cell in `Env`, and hands the token to the
@@ -21,8 +23,8 @@
 //! a release build, and a panic in a debug build.
 use std::collections::HashMap;
 
-use portia::Trace;
 use portia::prelude::*;
+use portia::{BuildContext, CellRef, Input, Trace};
 
 #[derive(Clone, Debug, Trace)]
 enum Cmd {
@@ -53,65 +55,117 @@ enum Change {
     Unbind(String),
 }
 
-fn namespace(seed: Option<u64>) -> Vec<String> {
+/// How `Env` folds its changes: `accumulate` closed into a `cell_loop`,
+/// which clones `Env` on every change, or `accumulate_mut` closed into a
+/// `state_loop`, which changes it in place.
+#[derive(Clone, Copy, Debug)]
+enum Fold {
+    Cell,
+    State,
+}
+
+/// The fold's result, which is what a sample reads.
+#[derive(Clone, Copy, Trace)]
+enum EnvRef {
+    Cell(Cell<Env>),
+    State(State<Env>),
+}
+
+impl EnvRef {
+    fn read(self, graph: &Runtime) -> &Env {
+        match self {
+            EnvRef::Cell(env) => graph.sample(env),
+            EnvRef::State(env) => graph.sample(env),
+        }
+    }
+}
+
+impl Env {
+    fn apply(&mut self, change: Change) {
+        match change {
+            Change::Bind(n, c) => {
+                self.cells.insert(n, c);
+            }
+            Change::Unbind(n) => {
+                self.cells.remove(&n);
+            }
+        }
+    }
+}
+
+/// Everything but the fold: the commands, the checker over a snapshot of
+/// `env`, and the construct that builds what a checked command says.
+/// Returns the command input, the changes to fold into `Env`, and the last
+/// error.
+fn wire(
+    b: &mut BuildContext,
+    env: impl CellRef<Value = Env>,
+) -> (Input<Cmd>, impl Source<Event = Change>, Cell<String>) {
+    let (cmds, cmds_in) = b.input::<Cmd>();
+    let cmds = cmds.share(b);
+    let checked = cmds
+        .snapshot(env, |cmd, env: &Env| match cmd {
+            Cmd::Input(n, v) => Checked::Input(n, v),
+            Cmd::Def(n, src, k) => match env.cells.get(&src) {
+                Some(c) => Checked::Def(n, *c, k),
+                None => Checked::Error(format!("no binding named {src}")),
+            },
+            Cmd::Drop(n) => Checked::Drop(n),
+            Cmd::Set(..) => Checked::Nothing,
+        })
+        .share(b);
+    let errors = checked
+        .filter_map(|c| match c {
+            Checked::Error(e) => Some(e),
+            _ => None,
+        })
+        .hold(b, String::new());
+    let sets = cmds;
+    let changes = checked.construct(b, move |b, c| match c {
+        Checked::Input(name, init) => {
+            let n = name.clone();
+            let cell = sets
+                .filter_map(move |c| match c {
+                    Cmd::Set(m, v) if m == n => Some(v),
+                    _ => None,
+                })
+                .hold(b, init);
+            Some(Change::Bind(name, cell))
+        }
+        Checked::Def(name, src, k) => Some(Change::Bind(name, src.map_cell(b, move |x| x + k))),
+        Checked::Drop(name) => Some(Change::Unbind(name)),
+        Checked::Error(_) | Checked::Nothing => None,
+    });
+    let changes = changes.filter_map(|c| c);
+    (cmds_in, changes, errors)
+}
+
+fn namespace(fold: Fold, seed: Option<u64>) -> Vec<String> {
     let mut graph = Runtime::local();
     graph.set_shuffle_seed(seed);
-    let (cmds_in, env, errors) = graph.build(|b| {
-        let (cmds, cmds_in) = b.input::<Cmd>();
-        let cmds = cmds.share(b);
-        let (env, env_loop) = b.cell_loop::<Env>();
-        let checked = cmds
-            .snapshot(env, |cmd, env: &Env| match cmd {
-                Cmd::Input(n, v) => Checked::Input(n, v),
-                Cmd::Def(n, src, k) => match env.cells.get(&src) {
-                    Some(c) => Checked::Def(n, *c, k),
-                    None => Checked::Error(format!("no binding named {src}")),
-                },
-                Cmd::Drop(n) => Checked::Drop(n),
-                Cmd::Set(..) => Checked::Nothing,
-            })
-            .share(b);
-        let errors = checked
-            .filter_map(|c| match c {
-                Checked::Error(e) => Some(e),
-                _ => None,
-            })
-            .hold(b, String::new());
-        let sets = cmds;
-        let changes = checked.construct(b, move |b, c| match c {
-            Checked::Input(name, init) => {
-                let n = name.clone();
-                let cell = sets
-                    .filter_map(move |c| match c {
-                        Cmd::Set(m, v) if m == n => Some(v),
-                        _ => None,
-                    })
-                    .hold(b, init);
-                Some(Change::Bind(name, cell))
-            }
-            Checked::Def(name, src, k) => Some(Change::Bind(name, src.map_cell(b, move |x| x + k))),
-            Checked::Drop(name) => Some(Change::Unbind(name)),
-            Checked::Error(_) | Checked::Nothing => None,
-        });
-        let next = changes
-            .filter_map(|c| c)
-            .accumulate(b, Env::default(), |change, env: &Env| {
+    let (cmds_in, env, errors) = graph.build(|b| match fold {
+        Fold::Cell => {
+            let (env, env_loop) = b.cell_loop::<Env>();
+            let (cmds_in, changes, errors) = wire(b, env);
+            let next = changes.accumulate(b, Env::default(), |change, env: &Env| {
                 let mut env = env.clone();
-                match change {
-                    Change::Bind(n, c) => {
-                        env.cells.insert(n, c);
-                    }
-                    Change::Unbind(n) => {
-                        env.cells.remove(&n);
-                    }
-                }
+                env.apply(change);
                 env
             });
-        env_loop.close(b, next);
-        (cmds_in, env, errors)
+            env_loop.close(b, next);
+            (cmds_in, EnvRef::Cell(env), errors)
+        }
+        Fold::State => {
+            let (env, env_loop) = b.state_loop::<Env>();
+            let (cmds_in, changes, errors) = wire(b, env);
+            let next = changes
+                .accumulate_mut(b, Env::default(), |change, env: &mut Env| env.apply(change));
+            env_loop.close(b, next);
+            (cmds_in, EnvRef::State(env), errors)
+        }
     });
     let s = |s: &str| s.to_string();
-    let read = |graph: &Runtime, n: &str| *graph.sample(graph.sample(env).cells[n]);
+    let read = |graph: &Runtime, n: &str| *graph.sample(env.read(graph).cells[n]);
     let mut out = Vec::new();
     out.push(format!(
         "live after the build:             {}",
@@ -166,14 +220,22 @@ fn live(graph: &mut Runtime) -> usize {
 fn main() {
     let pump = std::env::args().nth(1).as_deref() == Some("pump");
     let seeds = [Some(0), Some(1), Some(7), Some(42), Some(1 << 40)];
-    let plain = namespace(None);
+    let plain = namespace(Fold::Cell, None);
     for line in &plain {
         println!("{line}");
     }
     for seed in seeds {
-        assert_eq!(namespace(seed), plain, "under {seed:?}");
+        assert_eq!(namespace(Fold::Cell, seed), plain, "under {seed:?}");
     }
     println!("the same under shuffle seeds {seeds:?}");
+    for seed in [None].into_iter().chain(seeds) {
+        assert_eq!(
+            namespace(Fold::State, seed),
+            plain,
+            "state_loop under {seed:?}"
+        );
+    }
+    println!("the same with accumulate_mut in a state_loop, under each of them");
     println!();
     let plain = timers::run(None, pump);
     for line in &plain {

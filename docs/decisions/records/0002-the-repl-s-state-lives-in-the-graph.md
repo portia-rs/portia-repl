@@ -40,7 +40,10 @@ Four things had to be true for this to work, and each was checked against
 holding cells, snapshotted by a checker, built from by a construct, and folded
 back by an `accumulate`, keeps its bindings alive through collection because
 `Env` is traced. Dropping a binding from `Env` frees its node. Errors come out
-as a stream. Nothing depends on the order nodes evaluate in.
+as a stream. Nothing depends on the order nodes evaluate in. And it all holds
+the same with `accumulate_mut` closed into a `state_loop`, which changes `Env`
+in place instead of cloning it on every change: the run asserts that both
+print the same lines, live counts included, under every order.
 [`0002-the-repl-s-state-lives-in-the-graph`](../experiments/src/bin/0002-the-repl-s-state-lives-in-the-graph.rs)
 prints:
 
@@ -55,6 +58,7 @@ live after dropping tmp:          10
 live after dropping z:            9
 x = 7, y = 17
 the same under shuffle seeds [Some(0), Some(1), Some(7), Some(42), Some(1099511627776)]
+the same with accumulate_mut in a state_loop, under each of them
 ```
 
 **A node built in a construct sees the event that triggered it**, when it's
@@ -107,8 +111,11 @@ and a debug build panics with "portia: a send to a collected input". Checked
 
 ## Decision
 
-**All of the REPL's state lives in cells.** `Env` is a cell: an `accumulate`,
-closed into a `cell_loop`, of each binding's record and the defgraphs.
+**All of the REPL's state lives in cells.** `Env` is a cell: an
+`accumulate_mut`, closed into a `state_loop`, of each binding's record and the
+defgraphs. It's a `State`, so it has no stream view, and nothing here wants
+one: watches follow bindings' cells, and a timer's token comes out of the
+construct that built it.
 Commands carry the metadata a binding needs, the construct emits the whole
 record, and `Repl` keeps only the runtime, its inputs and the output buffer.
 Whatever `Repl` needs to know, it samples from `Env`.
@@ -155,8 +162,10 @@ a stream of effects: lines to print, and timers to start.
 **The order:**
 
 1. `Env` as a cell, then routing.
-2. The checker as methods on `&Env`, then dispatch in a snapshot of `Env`,
-   then the reader over lines.
+2. The checker as free functions over `&Env`, returning what to do instead
+   of doing it, then dispatch in a snapshot of `Env`, then the reader over
+   lines. `Env` stays plain data that knows nothing of the reader, the
+   registry or the commands, and the checker is its client.
 3. Ticks as effects carrying their timer's `Input`.
 4. Watches, as a merge of each watched binding's `steps_with_current`, rebuilt
    by a construct and followed by `switch_stream`.
@@ -184,8 +193,6 @@ What it costs:
   load-bearing in more places.
 - **Dispatch costs one filter per binding per command**, and each binding's
   filter clones an `Rc`, until Portia has a router.
-- **`accumulate` clones `Env` on every change.** `accumulate_mut` closed into
-  a `state_loop` should avoid that. It's untested.
 - **The graph API loses atomic redefinition of several bindings.** Each
   binding had an `Input<Def>` of its own, so one transaction could send to
   several, and they landed in one instant. Routed, every redefinition is a
