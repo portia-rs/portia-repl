@@ -22,6 +22,7 @@
 //! | `(tick t 1000)` | An `Int` input a timer thread sets to 1, 2, 3, ..., one every 1000 ms. |
 //! | `(help)` | List the help topics: `(help commands)`, `(help fns)`, `(help all)` and `(help name)`. |
 
+mod check;
 pub mod clock;
 pub mod env;
 pub mod graph;

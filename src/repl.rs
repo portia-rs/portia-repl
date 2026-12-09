@@ -4,7 +4,6 @@
 //! into the graph.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::fmt;
 use std::rc::Rc;
 use std::task::Waker;
@@ -12,22 +11,19 @@ use std::time::Duration;
 
 use portia::Listener;
 
+use crate::check::{
+    Checked, Scope, check, cycle, fresh, identifier, literal_of, lookup, shape, uses,
+};
 use crate::clock::{Clock, WallClock};
 use crate::env::{Binding, Env, Graphdef, Kind};
-use crate::graph::{Command, Def, Graph};
+use crate::graph::{Command, Graph};
 use crate::read::{Form, read};
-use crate::registry::{self, Function};
-use crate::ty::{Literal, Node, Type};
+use crate::registry;
+use crate::ty::{Literal, Node};
 
 mod commands;
 
-/// What a symbol in an expression names: a binding, at the top, or a
-/// parameter, in a `defgraph`'s body, whose argument has the type given.
-#[derive(Clone, Copy)]
-enum Scope<'a> {
-    Top,
-    Body(&'a [String], &'a [Type]),
-}
+pub(crate) use commands::reserved;
 
 /// The REPL: one running graph, which holds the bindings in its [`Env`],
 /// and what it has printed.
@@ -37,8 +33,6 @@ pub struct Repl {
     out: Rc<RefCell<Vec<String>>>,
     clock: Box<dyn Clock>,
 }
-
-type Checked<T> = Result<T, String>;
 
 impl Repl {
     /// A REPL with an empty graph, whose ticks run on the wall clock.
@@ -107,7 +101,7 @@ impl Repl {
 
     /// `(input x 0)`: a new input whose type is the literal's.
     fn input(&mut self, name: &Form, literal: &Form) -> Checked<()> {
-        let name = self.fresh(name)?.to_string();
+        let name = fresh(self.env(), name)?.to_string();
         let literal = literal_of(literal)?;
         let shown = format!("(input {literal})");
         self.graph.send(Command::Input {
@@ -121,7 +115,7 @@ impl Repl {
     /// `(tick t 1000)`: an `Int` input that a timer sets to 1, 2, 3, ...,
     /// one every 1000 ms, starting at 0.
     fn tick(&mut self, name: &Form, period: &Form) -> Checked<()> {
-        let name = self.fresh(name)?.to_string();
+        let name = fresh(self.env(), name)?.to_string();
         let period = match period {
             Form::Literal(Literal::Int(ms)) if *ms > 0 => Duration::from_millis(*ms as u64),
             _ => return Err(format!("{period} is not a period in milliseconds")),
@@ -152,8 +146,8 @@ impl Repl {
             _ => None,
         };
         let Some(binding) = bound else {
-            let name = self.fresh(name)?.to_string();
-            let (_, def) = self.check(definition, Scope::Top)?;
+            let name = fresh(self.env(), name)?.to_string();
+            let (_, def) = check(self.env(), definition, Scope::Top)?;
             let uses = uses(definition);
             self.graph.send(Command::Define {
                 name,
@@ -169,10 +163,10 @@ impl Repl {
             ));
         };
         let (name, ty) = (binding.name.clone(), binding.ty);
-        let (new_ty, def) = self.check(definition, Scope::Top)?;
+        let (new_ty, def) = check(self.env(), definition, Scope::Top)?;
         let uses = uses(definition);
         // 3: no cycle, through the definitions the bindings have now.
-        if let Some(cycle) = self.cycle(&name, &uses) {
+        if let Some(cycle) = cycle(self.env(), &name, &uses) {
             return Err(format!(
                 "(def {name} {shown}) would make a cycle: {}",
                 cycle.join(" -> ")
@@ -205,7 +199,7 @@ impl Repl {
                  the bindings built from it would not follow"
             ));
         }
-        let name = self.fresh(name)?;
+        let name = fresh(self.env(), name)?;
         if registry::named(name).next().is_some() {
             return Err(format!("{name} is a function in the registry"));
         }
@@ -223,7 +217,7 @@ impl Repl {
             }
             names.push(param.clone());
         }
-        self.shape(name, &names, body)?;
+        shape(self.env(), name, &names, body)?;
         self.graph.send(Command::Defgraph(Graphdef {
             name: name.to_string(),
             params: names,
@@ -233,31 +227,9 @@ impl Repl {
         Ok(())
     }
 
-    /// Checks what can be checked of a `defgraph`'s body without its
-    /// arguments' types: that it names only parameters, and functions that
-    /// exist with the count of arguments each takes.
-    fn shape(&self, graph: &str, params: &[String], body: &Form) -> Checked<()> {
-        match body {
-            Form::Literal(_) => Ok(()),
-            Form::Symbol(name) if params.contains(name) => Ok(()),
-            Form::Symbol(name) => Err(format!(
-                "the body of {graph} names {name}, which is not one of its parameters"
-            )),
-            Form::Vector(_) => Err(format!("{body} is not an expression")),
-            Form::List(forms) => {
-                let Some((Form::Symbol(function), args)) = forms.split_first() else {
-                    return Err(format!("{body} does not start with a function's name"));
-                };
-                self.arity_of(function, args.len())?;
-                args.iter()
-                    .try_for_each(|arg| self.shape(graph, params, arg))
-            }
-        }
-    }
-
     /// `(set x 5)`: a value for an input, routed to it by its key.
     fn set(&mut self, name: &Form, literal: &Form) -> Checked<()> {
-        let binding = self.lookup(name)?;
+        let binding = lookup(self.env(), name)?;
         let name = &binding.name;
         let key = match binding.kind {
             Kind::Input(key) => key,
@@ -275,7 +247,7 @@ impl Repl {
 
     /// `(watch y)`: prints `y = value` now and at every step.
     fn watch(&mut self, name: &Form) -> Checked<()> {
-        let binding = self.lookup(name)?;
+        let binding = lookup(self.env(), name)?;
         let (name, node) = (binding.name.clone(), binding.node);
         if self.watching.iter().any(|(watched, _)| *watched == name) {
             return Err(format!("already watching {name}"));
@@ -296,7 +268,7 @@ impl Repl {
 
     /// `(unwatch y)`: stops the printing `(watch y)` started.
     fn unwatch(&mut self, name: &Form) -> Checked<()> {
-        let name = &self.lookup(name)?.name;
+        let name = &lookup(self.env(), name)?.name;
         let Some(i) = self
             .watching
             .iter()
@@ -322,162 +294,6 @@ impl Repl {
             ));
         }
     }
-
-    /// Checks a definition against the namespace and the registry, before
-    /// anything touches the graph: a literal, a name, or an application, of
-    /// which (1) the function exists and the count of arguments is its
-    /// arity, and (2) each argument checks, and its type is the one the
-    /// signature names, for one of the signatures its name has; or, for a
-    /// defgraph, the body checks with the arguments' types for its
-    /// parameters. Returns the result's type and the definition.
-    fn check(&self, definition: &Form, scope: Scope) -> Checked<(Type, Def)> {
-        let forms = match definition {
-            Form::Vector(_) => return Err(format!("{definition} is not an expression")),
-            Form::Literal(literal) => return Ok((literal.ty(), Def::Literal(literal.clone()))),
-            Form::Symbol(name) => {
-                return match scope {
-                    Scope::Top => {
-                        let binding = self.lookup(definition)?;
-                        Ok((binding.ty, Def::Binding(binding.node)))
-                    }
-                    Scope::Body(params, types) => match params.iter().position(|p| p == name) {
-                        Some(i) => Ok((types[i], Def::Param(i))),
-                        None => Err(format!("no parameter named {name}")),
-                    },
-                };
-            }
-            Form::List(forms) => forms,
-        };
-        let Some((Form::Symbol(function), args)) = forms.split_first() else {
-            return Err(format!(
-                "{definition} does not start with a function's name"
-            ));
-        };
-        self.arity_of(function, args.len())?;
-        let mut types = Vec::with_capacity(args.len());
-        let mut checked = Vec::with_capacity(args.len());
-        for form in args {
-            let (ty, arg) = self.check(form, scope)?;
-            types.push(ty);
-            checked.push(arg);
-        }
-        if let Some(graph) = self.env().graphdef(function) {
-            let (ty, body) = self
-                .check(&graph.body, Scope::Body(&graph.params, &types))
-                .map_err(|message| format!("in {definition}: {message}"))?;
-            return Ok((ty, Def::Call(checked, Box::new(body))));
-        }
-        let candidates: Vec<&Function> = registry::named(function).collect();
-        if let Some(f) = candidates.iter().find(|f| f.params == types) {
-            return Ok((f.result, Def::Apply(f.wire, checked)));
-        }
-        Err(match candidates.as_slice() {
-            [f] => {
-                let i = (0..types.len())
-                    .find(|&i| f.params[i] != types[i])
-                    .expect("an argument of another type");
-                format!(
-                    "{function} takes {} as argument {}, and {} is {}",
-                    f.params[i],
-                    i + 1,
-                    args[i],
-                    types[i]
-                )
-            }
-            _ => {
-                let takes: Vec<String> = candidates.iter().map(|f| signature(f.params)).collect();
-                let args: Vec<String> = args.iter().map(Form::to_string).collect();
-                format!(
-                    "{function} takes {}, and {} is {}",
-                    takes.join(" or "),
-                    args.join(" "),
-                    signature(&types)
-                )
-            }
-        })
-    }
-
-    /// Checks that `function` is in the registry or a defgraph, and takes
-    /// `count` arguments.
-    fn arity_of(&self, function: &str, count: usize) -> Checked<()> {
-        // The signatures of one name share an arity.
-        let arity = match registry::named(function).next() {
-            Some(f) => f.params.len(),
-            None => match self.env().graphdef(function) {
-                Some(graph) => graph.params.len(),
-                None => return Err(format!("no function named {function}")),
-            },
-        };
-        if count != arity {
-            return Err(format!("{function} takes {arity} arguments, not {count}"));
-        }
-        Ok(())
-    }
-
-    /// The path from `name` back to itself, if a definition naming `uses`
-    /// would close one.
-    fn cycle(&self, name: &str, uses: &[String]) -> Option<Vec<String>> {
-        let mut path = vec![name.to_string()];
-        let mut seen = HashSet::new();
-        self.reaches(uses, name, &mut path, &mut seen)
-            .then_some(path)
-    }
-
-    fn reaches(
-        &self,
-        from: &[String],
-        target: &str,
-        path: &mut Vec<String>,
-        seen: &mut HashSet<String>,
-    ) -> bool {
-        for next in from {
-            path.push(next.clone());
-            if next == target {
-                return true;
-            }
-            if seen.insert(next.clone()) {
-                let uses = &self
-                    .env()
-                    .binding(next)
-                    .expect("a binding uses only bindings")
-                    .uses;
-                if self.reaches(uses, target, path, seen) {
-                    return true;
-                }
-            }
-            path.pop();
-        }
-        false
-    }
-
-    /// The binding a form names.
-    fn lookup(&self, name: &Form) -> Checked<&Binding> {
-        let found = match name {
-            Form::Symbol(name) => self.env().binding(name),
-            _ => None,
-        };
-        found.ok_or_else(|| format!("no binding named {name}"))
-    }
-
-    /// Checks that a form can name a new binding, and returns the name.
-    fn fresh<'f>(&self, name: &'f Form) -> Checked<&'f str> {
-        let Form::Symbol(name) = name else {
-            return Err(format!("{name} cannot be a name"));
-        };
-        if !identifier(name) {
-            return Err(format!("{name} cannot be a name"));
-        }
-        if let Some(what) = commands::reserved(name) {
-            return Err(format!("{name} is {what}, and cannot be a name"));
-        }
-        if self.env().binding(name).is_some() {
-            return Err(format!("{name} is already bound"));
-        }
-        if self.env().graphdef(name).is_some() {
-            return Err(format!("{name} is a defgraph"));
-        }
-        Ok(name)
-    }
 }
 
 impl Default for Repl {
@@ -496,44 +312,5 @@ impl Printer {
     fn line(&self, value: &impl fmt::Display) {
         let line = format!("{} = {value}", self.label);
         self.out.borrow_mut().push(line);
-    }
-}
-
-/// A signature's parameter types, as `(Bool, Int, Int)`.
-fn signature(types: &[Type]) -> String {
-    let types: Vec<String> = types.iter().map(Type::to_string).collect();
-    format!("({})", types.join(", "))
-}
-
-/// Whether a symbol can name a binding, a defgraph or a parameter.
-fn identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-}
-
-fn literal_of(form: &Form) -> Checked<Literal> {
-    match form {
-        Form::Literal(literal) => Ok(literal.clone()),
-        _ => Err(format!("{form} is not a literal")),
-    }
-}
-
-/// The bindings a checked definition names, at any depth, for the cycle
-/// check.
-fn uses(definition: &Form) -> Vec<String> {
-    let mut names = Vec::new();
-    named(definition, &mut names);
-    names
-}
-
-fn named(form: &Form, names: &mut Vec<String>) {
-    match form {
-        Form::Symbol(name) => names.push(name.clone()),
-        // The head of a checked list is a function's name, not a binding's.
-        Form::List(forms) => forms.iter().skip(1).for_each(|form| named(form, names)),
-        Form::Literal(_) | Form::Vector(_) => {}
     }
 }

@@ -8,7 +8,10 @@
 use crate::read::Form;
 use crate::registry::{self, Function};
 
-use super::{Checked, Repl, signature};
+use crate::check::{Checked, signature};
+use crate::env::Env;
+
+use super::Repl;
 
 /// A command, its help, and what runs it.
 pub(super) struct Spec {
@@ -174,7 +177,7 @@ const INDEX: [[&str; 2]; 4] = [
 ];
 
 /// Why no binding or defgraph can take `name`, if none can.
-pub(super) fn reserved(name: &str) -> Option<&'static str> {
+pub(crate) fn reserved(name: &str) -> Option<&'static str> {
     if COMMANDS.iter().any(|command| command.name == name) {
         Some("a command")
     } else if TOPICS.contains(&name) {
@@ -228,14 +231,14 @@ impl Repl {
         };
         let lines = match name.as_str() {
             "commands" => commands(),
-            "fns" => self.fns(),
+            "fns" => fns(self.env()),
             "all" => {
                 let mut lines = commands();
                 lines.push(String::new());
-                lines.extend(self.fns());
+                lines.extend(fns(self.env()));
                 lines
             }
-            name => self.detail(name).ok_or_else(|| {
+            name => detail(self.env(), name).ok_or_else(|| {
                 format!("no command or function named {name}; `(help)` lists the topics")
             })?,
         };
@@ -243,62 +246,62 @@ impl Repl {
         Ok(())
     }
 
-    /// The registry's functions, then the defgraphs, apart.
-    fn fns(&self) -> Vec<String> {
-        let mut rows = Vec::new();
-        let mut functions = registry::all().iter().peekable();
-        while let Some(first) = functions.next() {
-            rows.push(vec![
-                first.doc.usage.to_string(),
-                typed(first),
-                first.doc.summary.to_string(),
-            ]);
-            while let Some(overload) = functions.next_if(|f| f.name == first.name) {
-                rows.push(vec![String::new(), typed(overload), String::new()]);
-            }
-        }
-        let mut lines = table(rows);
-        let graphdefs = self.env().graphdefs();
-        if !graphdefs.is_empty() {
-            lines.push(String::new());
-            lines.extend(table(
-                graphdefs
-                    .iter()
-                    .map(|graph| vec![graph.usage(), "defgraph".to_string()]),
-            ));
-        }
-        lines
-    }
-
-    /// `(help name)` of a command, a function, or a defgraph.
-    fn detail(&self, name: &str) -> Option<Vec<String>> {
-        if let Some(command) = COMMANDS.iter().find(|command| command.name == name) {
-            let mut lines = vec![command.usage.to_string(), String::new()];
-            lines.extend(command.detail.iter().map(|line| line.to_string()));
-            return Some(lines);
-        }
-        let mut functions = registry::named(name).peekable();
-        if let Some(first) = functions.peek() {
-            let mut lines = vec![first.doc.usage.to_string()];
-            let detail = first.doc.detail;
-            lines.extend(functions.map(|f| format!("    {}", typed(f))));
-            lines.push(String::new());
-            lines.extend(detail.iter().map(|line| line.to_string()));
-            return Some(lines);
-        }
-        let graph = self.env().graphdef(name)?;
-        Some(vec![
-            graph.usage(),
-            String::new(),
-            format!("    {}", graph.shown),
-        ])
-    }
-
     fn say_all(&self, lines: Vec<String>) {
         for line in lines {
             self.say(line);
         }
     }
+}
+
+/// The registry's functions, then the defgraphs, apart.
+fn fns(env: &Env) -> Vec<String> {
+    let mut rows = Vec::new();
+    let mut functions = registry::all().iter().peekable();
+    while let Some(first) = functions.next() {
+        rows.push(vec![
+            first.doc.usage.to_string(),
+            typed(first),
+            first.doc.summary.to_string(),
+        ]);
+        while let Some(overload) = functions.next_if(|f| f.name == first.name) {
+            rows.push(vec![String::new(), typed(overload), String::new()]);
+        }
+    }
+    let mut lines = table(rows);
+    let graphdefs = env.graphdefs();
+    if !graphdefs.is_empty() {
+        lines.push(String::new());
+        lines.extend(table(
+            graphdefs
+                .iter()
+                .map(|graph| vec![graph.usage(), "defgraph".to_string()]),
+        ));
+    }
+    lines
+}
+
+/// `(help name)` of a command, a function, or a defgraph.
+fn detail(env: &Env, name: &str) -> Option<Vec<String>> {
+    if let Some(command) = COMMANDS.iter().find(|command| command.name == name) {
+        let mut lines = vec![command.usage.to_string(), String::new()];
+        lines.extend(command.detail.iter().map(|line| line.to_string()));
+        return Some(lines);
+    }
+    let mut functions = registry::named(name).peekable();
+    if let Some(first) = functions.peek() {
+        let mut lines = vec![first.doc.usage.to_string()];
+        let detail = first.doc.detail;
+        lines.extend(functions.map(|f| format!("    {}", typed(f))));
+        lines.push(String::new());
+        lines.extend(detail.iter().map(|line| line.to_string()));
+        return Some(lines);
+    }
+    let graph = env.graphdef(name)?;
+    Some(vec![
+        graph.usage(),
+        String::new(),
+        format!("    {}", graph.shown),
+    ])
 }
 
 /// The space between two columns.
