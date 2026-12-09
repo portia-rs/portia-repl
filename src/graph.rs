@@ -4,8 +4,8 @@
 //! The build makes one input of [`Command`]s, shared, a [`Router`] over it,
 //! and a construct over it. A command travels into the graph as an event,
 //! carrying what the namespace records of it, the closure builds what it
-//! says, and an `accumulate` folds the result into the [`Env`] cell.
-//! Nothing comes back out: the REPL samples the `Env`.
+//! says, and an `accumulate_mut` folds the result into the [`Env`] state,
+//! in place. Nothing comes back out: the REPL samples the `Env`.
 //!
 //! Each binding that changes after it's made selects its own key from the
 //! router: an input's selects its sets, and a defined binding's its
@@ -18,7 +18,7 @@
 
 use std::rc::Rc;
 
-use portia::{BuildContext, Builder, Cell, Input, Runtime, Source, Stream};
+use portia::{BuildContext, Builder, Cell, Input, Runtime, Source, State, Stream};
 
 use crate::env::{Binding, Change, Env, Graphdef, Kind};
 use crate::registry::Wire;
@@ -123,7 +123,7 @@ impl Command {
 pub struct Graph {
     runtime: Runtime,
     commands: Input<Rc<Command>>,
-    env: Cell<Env>,
+    env: State<Env>,
 }
 
 impl Graph {
@@ -138,7 +138,7 @@ impl Graph {
             let env = commands
                 .construct(b, move |b, command| make(b, &router, &command))
                 .filter_map(|change| change)
-                .accumulate(b, Env::default(), |change, env: &Env| env.with(change));
+                .accumulate_mut(b, Env::default(), |change, env: &mut Env| env.apply(change));
             (commands_in, env)
         });
         Graph {

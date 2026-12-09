@@ -1,8 +1,8 @@
 //! The namespace, held by the graph: every binding and every defgraph.
 //!
-//! [`Env`] is a cell, an `accumulate` over what the root construct made, so
-//! collection traces through it and nothing it holds needs an anchor. The
-//! REPL samples it, and never keeps a copy of its own.
+//! [`Env`] is a state, an `accumulate_mut` over what the root construct
+//! made, so collection traces through it and nothing it holds needs an
+//! anchor. The REPL samples it, and never keeps a copy of its own.
 
 use std::collections::HashMap;
 
@@ -43,22 +43,21 @@ impl Env {
         &self.graphdefs
     }
 
-    /// `Env` with `change` made: the fold the graph's `accumulate` runs.
-    pub(crate) fn with(&self, change: Change) -> Env {
-        let mut env = self.clone();
+    /// Makes `change`, in place: the fold the graph's `accumulate_mut` runs.
+    pub(crate) fn apply(&mut self, change: Change) {
         match change {
             Change::Bind(binding) => {
-                env.by_name.insert(binding.name.clone(), env.bindings.len());
-                env.bindings.push(binding);
+                self.by_name
+                    .insert(binding.name.clone(), self.bindings.len());
+                self.bindings.push(binding);
             }
             Change::Describe { name, shown, uses } => {
-                let i = env.by_name[&name];
-                env.bindings[i].shown = shown;
-                env.bindings[i].uses = uses;
+                let i = self.by_name[&name];
+                self.bindings[i].shown = shown;
+                self.bindings[i].uses = uses;
             }
-            Change::Graphdef(graph) => env.graphdefs.push(graph),
+            Change::Graphdef(graph) => self.graphdefs.push(graph),
         }
-        env
     }
 }
 
@@ -105,7 +104,7 @@ impl Graphdef {
     }
 }
 
-/// What the root construct made of a command, for [`Env::with`].
+/// What the root construct made of a command, for [`Env::apply`].
 pub(crate) enum Change {
     /// A new binding.
     Bind(Binding),
