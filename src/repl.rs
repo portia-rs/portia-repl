@@ -12,12 +12,11 @@ use portia::Listener;
 
 use crate::check::Checked;
 use crate::clock::{Clock, WallClock};
-use crate::env::{Binding, Env, Kind};
 use crate::graph::{Effect, Graph};
 use crate::ty::Node;
 
-/// The REPL: one running graph, which holds the bindings in its [`Env`],
-/// and what it has printed.
+/// The REPL: one running graph, which holds the bindings, and what the
+/// REPL keeps outside it: the clock, the watches' listeners and the output.
 pub struct Repl {
     graph: Graph,
     watching: Vec<(String, Listener)>,
@@ -78,30 +77,17 @@ impl Repl {
         runtime.live_nodes()
     }
 
-    /// The namespace, sampled from the graph.
-    fn env(&self) -> &Env {
-        self.graph.env()
-    }
-
     fn say(&self, line: String) {
         self.out.borrow_mut().push(line);
     }
 
     /// Does what a line's transaction asked for: the one place a line
     /// touches the clock, the listeners or the output. A watch is checked
-    /// against the watches here, since they are not in [`Env`].
+    /// against the watches here, since they are not in [`Env`](crate::env::Env).
     fn perform(&mut self, effect: Effect) -> Checked<()> {
         match effect {
             Effect::Error(message) => return Err(message),
-            Effect::StartTimer { name, period } => {
-                let Some(Binding {
-                    kind: Kind::Tick(input),
-                    ..
-                }) = self.env().binding(&name)
-                else {
-                    unreachable!("portia-repl: a tick command makes a tick")
-                };
-                let input = *input;
+            Effect::StartTimer { period, input } => {
                 let remote = self.graph.runtime().remote_io();
                 self.clock.start(period, remote, input);
             }

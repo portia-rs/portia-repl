@@ -4,12 +4,13 @@
 //!
 //! The build makes one input of lines. Each is read and checked in a
 //! snapshot of the [`Env`] state, which parts it into a [`Command`] for the
-//! graph and an [`Effect`] for the REPL. The commands are shared, with a
+//! graph or an [`Effect`] for the REPL. The commands are shared, with a
 //! [`Router`] and a construct over them. A command carries what the
 //! namespace records of it, the closure builds what it says, and an
 //! `accumulate_mut` folds the result into `Env`, in place, closed as a loop
-//! back into the snapshot. The effects come out on a stream, which a
-//! listener buffers for the REPL.
+//! back into the snapshot. A tick's construct also emits the timer to start,
+//! with the input it built, and those join the snapshot's effects on one
+//! stream, which a listener buffers for the REPL.
 //!
 //! Each binding that changes after it's made selects its own key from the
 //! router: an input's selects its sets, and a defined binding's its
@@ -24,7 +25,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use portia::{BuildContext, Builder, Cell, Input, Runtime, Source, State, Stream};
+use portia::{BuildContext, Builder, Cell, Input, Runtime, Source, Stream};
 
 use crate::env::{Binding, Change, Env, Graphdef, Kind};
 use crate::interpret::{line, split};
@@ -93,7 +94,11 @@ pub enum Command {
         shown: String,
     },
     /// An `Int` input starting at 0, whose timer the REPL starts.
-    Tick { name: String, shown: String },
+    Tick {
+        name: String,
+        shown: String,
+        period: Duration,
+    },
     /// A defined binding.
     Define {
         name: String,
@@ -134,8 +139,8 @@ pub enum Effect {
     Say(Vec<String>),
     /// Why the line was refused. Nothing was built.
     Error(String),
-    /// A timer for the tick `name`, whose input the graph has built.
-    StartTimer { name: String, period: Duration },
+    /// A timer for a tick's input, which the graph has built.
+    StartTimer { period: Duration, input: Input<i64> },
     /// A listener to add on a binding's node, printing as `name`.
     Watch { name: String, node: Node },
     /// The listener on `name` to remove.
@@ -146,7 +151,6 @@ pub enum Effect {
 pub struct Graph {
     runtime: Runtime,
     lines: Input<String>,
-    env: State<Env>,
     effects: Rc<RefCell<Vec<Effect>>>,
 }
 
@@ -156,7 +160,7 @@ impl Graph {
     /// the `Env` they fold into, closed as a loop back into the snapshot.
     pub fn new() -> Graph {
         let mut runtime = Runtime::local();
-        let (lines, env, effects) = runtime.build(|b| {
+        let (lines, effects) = runtime.build(|b| {
             let (lines, lines_in) = b.input::<String>();
             let (env, env_loop) = b.state_loop::<Env>();
             let (commands, effects) = lines
@@ -164,13 +168,22 @@ impl Graph {
                 .unzip(b);
             let commands = commands.filter_map(|command| command).share(b);
             let router = Router::new(commands, Command::key);
-            let next = commands
+            let (changes, timers) = commands
                 .construct(b, move |b, command| make(b, &router, &command))
-                .filter_map(|change| change)
-                .accumulate_mut(b, Env::default(), |change, env: &mut Env| env.apply(change));
+                .unzip(b);
+            let next = changes.filter_map(|change| change).accumulate_mut(
+                b,
+                Env::default(),
+                |change, env: &mut Env| env.apply(change),
+            );
             env_loop.close(b, next);
-            let effects = effects.filter_map(|effect| effect).node(b);
-            (lines_in, env, effects)
+            // A line gives a command or an effect, never both, so the
+            // two never fire in one instant and the bias decides nothing.
+            let effects = effects
+                .filter_map(|effect| effect)
+                .or_else(b, timers.filter_map(|effect| effect))
+                .node(b);
+            (lines_in, effects)
         });
         let buffer: Rc<RefCell<Vec<Effect>>> = Rc::default();
         let into = buffer.clone();
@@ -180,7 +193,6 @@ impl Graph {
         Graph {
             runtime,
             lines,
-            env,
             effects: buffer,
         }
     }
@@ -190,11 +202,6 @@ impl Graph {
     pub fn send(&mut self, line: String) -> Vec<Effect> {
         self.runtime.send(self.lines, line);
         self.effects.take()
-    }
-
-    /// The namespace, as of the last transaction.
-    pub fn env(&self) -> &Env {
-        self.runtime.sample(self.env)
     }
 
     /// The runtime, for sends and listeners.
@@ -209,9 +216,14 @@ impl Default for Graph {
     }
 }
 
-/// The root construct's closure: what a command makes, and what `Env`
-/// records of it. A set makes nothing here; its input's select takes it.
-fn make(b: &mut BuildContext, router: &Router<Command>, command: &Command) -> Option<Change> {
+/// The root construct's closure: what a command makes, what `Env` records
+/// of it, and the timer a tick asks the REPL to start. A set makes nothing
+/// here; its input's select takes it.
+fn make(
+    b: &mut BuildContext,
+    router: &Router<Command>,
+    command: &Command,
+) -> (Option<Change>, Option<Effect>) {
     let binding = |name: &String, node: Node, kind, shown: &String, uses: Vec<String>| Binding {
         name: name.clone(),
         ty: node.ty(),
@@ -234,10 +246,19 @@ fn make(b: &mut BuildContext, router: &Router<Command>, command: &Command) -> Op
             let node = literal.clone().hold(b, values);
             Change::Bind(binding(name, node, Kind::Input(key), shown, Vec::new()))
         }
-        Command::Tick { name, shown } => {
+        Command::Tick {
+            name,
+            shown,
+            period,
+        } => {
             let (cell, input) = b.input_cell(0i64);
             let node = Node::IntCell(cell);
-            Change::Bind(binding(name, node, Kind::Tick(input), shown, Vec::new()))
+            let change = binding(name, node, Kind::Tick(input), shown, Vec::new());
+            let timer = Effect::StartTimer {
+                period: *period,
+                input,
+            };
+            return (Some(Change::Bind(change)), Some(timer));
         }
         Command::Define {
             name,
@@ -250,7 +271,7 @@ fn make(b: &mut BuildContext, router: &Router<Command>, command: &Command) -> Op
             let node = bind_node(b, first, redefinitions);
             Change::Bind(binding(name, node, Kind::Defined(key), shown, uses.clone()))
         }
-        Command::Set { .. } => return None,
+        Command::Set { .. } => return (None, None),
         Command::Redefine {
             name, shown, uses, ..
         } => Change::Describe {
@@ -260,7 +281,7 @@ fn make(b: &mut BuildContext, router: &Router<Command>, command: &Command) -> Op
         },
         Command::Defgraph(graph) => Change::Graphdef(graph.clone()),
     };
-    Some(change)
+    (Some(change), None)
 }
 
 /// A rebindable binding over its first definition: [`bind`] for the cell

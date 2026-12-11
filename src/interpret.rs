@@ -25,7 +25,9 @@ pub(crate) fn line(env: &Env, line: &str) -> Checked<Option<Step>> {
     read(line)?.map(|form| interpret(env, &form)).transpose()
 }
 
-/// Parts a checked line into what the graph builds and what the REPL does.
+/// Parts a checked line into what the graph builds or what the REPL does:
+/// never both, so the effects a command's construct emits never meet these
+/// in one instant.
 pub(crate) fn split(checked: Checked<Option<Step>>) -> (Option<Rc<Command>>, Option<Effect>) {
     let step = match checked {
         Ok(Some(step)) => step,
@@ -34,17 +36,6 @@ pub(crate) fn split(checked: Checked<Option<Step>>) -> (Option<Rc<Command>>, Opt
     };
     match step {
         Step::Send(command) => (Some(Rc::new(command)), None),
-        Step::Tick {
-            name,
-            shown,
-            period,
-        } => (
-            Some(Rc::new(Command::Tick {
-                name: name.clone(),
-                shown,
-            })),
-            Some(Effect::StartTimer { name, period }),
-        ),
         Step::Say(lines) => (None, Some(Effect::Say(lines))),
         Step::Watch { name, node } => (None, Some(Effect::Watch { name, node })),
         Step::Unwatch(name) => (None, Some(Effect::Unwatch(name))),
@@ -55,15 +46,9 @@ pub(crate) fn split(checked: Checked<Option<Step>>) -> (Option<Rc<Command>>, Opt
 /// graph runs [`line()`] in a snapshot of `Env`, and [`split`] parts its
 /// result into a command for the graph and an [`Effect`] for the REPL.
 pub(crate) enum Step {
-    /// A command for the graph: `input`, `def`, `set` and `defgraph`.
+    /// A command for the graph: `input`, `tick`, `def`, `set` and
+    /// `defgraph`.
     Send(Command),
-    /// A tick: a command for the graph to build its input, and a timer for
-    /// the REPL to start.
-    Tick {
-        name: String,
-        shown: String,
-        period: Duration,
-    },
     /// Lines to print: `help` and `graph`.
     Say(Vec<String>),
     /// A listener to add on a binding's node, printing as `name`.
@@ -93,11 +78,11 @@ fn tick(env: &Env, name: &Form, period: &Form) -> Checked<Step> {
         _ => return Err(format!("{period} is not a period in milliseconds")),
     };
     let shown = format!("(tick {})", period.as_millis());
-    Ok(Step::Tick {
+    Ok(Step::Send(Command::Tick {
         name,
         shown,
         period,
-    })
+    }))
 }
 
 /// `(def y (f a b))` or `(def y x)`, of a new name or an existing one.
