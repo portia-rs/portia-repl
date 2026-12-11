@@ -3,16 +3,15 @@
 //! them is a place a new type has to be added; the findings note counts
 //! them.
 //!
-//! [`Literal`] and [`InputToken`] are two more enums with the same arms.
-//! They exist because a literal in a command and the token of an input are
-//! typed too, and neither can be erased.
+//! [`Literal`] is one more enum with the same arms. It exists because a
+//! literal in a command is typed too, and can't be erased.
 
 use core::fmt;
 
-use portia::{BuildContext, Builder, Cell, Input, Runtime, Trace};
+use portia::{BuildContext, Builder, Cell, Source, Trace};
 
 /// The static description of a binding.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Trace)]
 pub enum Type {
     /// An `i64`.
     Int,
@@ -44,6 +43,15 @@ pub enum Node {
 }
 
 impl Node {
+    /// The cell's type.
+    pub fn ty(self) -> Type {
+        match self {
+            Node::IntCell(_) => Type::Int,
+            Node::BoolCell(_) => Type::Bool,
+            Node::StrCell(_) => Type::Str,
+        }
+    }
+
     /// The `Int` cell. The REPL checked the argument's [`Type`] before it
     /// sent the command, so any other arm is a bug in the checks; it panics
     /// in graph code, which poisons the runtime.
@@ -76,7 +84,7 @@ fn mismatch(wanted: Type, got: Node) -> ! {
 }
 
 /// A literal in a command: its syntax gives its [`Type`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Trace)]
 pub enum Literal {
     /// An integer, such as `-3`.
     Int(i64),
@@ -105,21 +113,36 @@ impl Literal {
         }
     }
 
-    /// An input cell starting at the literal, and its token.
-    pub fn input(self, b: &mut BuildContext) -> (Node, InputToken) {
+    /// A cell starting at the literal and holding each of `values` of its
+    /// type after: an input's cell, over the values its sets carry. The
+    /// REPL checked that a set's literal has its input's type, so the
+    /// filter drops nothing.
+    pub fn hold(self, b: &mut BuildContext, values: impl Source<Event = Literal>) -> Node {
         match self {
-            Literal::Int(n) => {
-                let (cell, input) = b.input_cell(n);
-                (Node::IntCell(cell), InputToken::Int(input))
-            }
-            Literal::Bool(p) => {
-                let (cell, input) = b.input_cell(p);
-                (Node::BoolCell(cell), InputToken::Bool(input))
-            }
-            Literal::Str(text) => {
-                let (cell, input) = b.input_cell(text);
-                (Node::StrCell(cell), InputToken::Str(input))
-            }
+            Literal::Int(n) => Node::IntCell(
+                values
+                    .filter_map(|value| match value {
+                        Literal::Int(n) => Some(n),
+                        _ => None,
+                    })
+                    .hold(b, n),
+            ),
+            Literal::Bool(p) => Node::BoolCell(
+                values
+                    .filter_map(|value| match value {
+                        Literal::Bool(p) => Some(p),
+                        _ => None,
+                    })
+                    .hold(b, p),
+            ),
+            Literal::Str(text) => Node::StrCell(
+                values
+                    .filter_map(|value| match value {
+                        Literal::Str(text) => Some(text),
+                        _ => None,
+                    })
+                    .hold(b, text),
+            ),
         }
     }
 }
@@ -130,32 +153,6 @@ impl fmt::Display for Literal {
             Literal::Int(n) => write!(f, "{n}"),
             Literal::Bool(p) => write!(f, "{p}"),
             Literal::Str(text) => write!(f, "\"{text}\""),
-        }
-    }
-}
-
-/// The token of an input, which `set` sends to.
-#[derive(Clone, Copy, Debug, Trace)]
-pub enum InputToken {
-    /// An `Int` input.
-    Int(Input<i64>),
-    /// A `Bool` input.
-    Bool(Input<bool>),
-    /// A `Str` input.
-    Str(Input<String>),
-}
-
-impl InputToken {
-    /// Sends `value` in a transaction of its own. The REPL checked that the
-    /// literal's type is the input's.
-    pub fn send(self, runtime: &mut Runtime, value: Literal) {
-        match (self, value) {
-            (InputToken::Int(input), Literal::Int(n)) => runtime.send(input, n),
-            (InputToken::Bool(input), Literal::Bool(p)) => runtime.send(input, p),
-            (InputToken::Str(input), Literal::Str(text)) => runtime.send(input, text),
-            (input, value) => {
-                unreachable!("portia-repl: the checks passed {value} to {input:?}")
-            }
         }
     }
 }

@@ -4,9 +4,12 @@ description = "A typed binding REPL over one running portia graph: a probe of li
 version = "0.0.1"
 authors = ["Zefira Shannon"]
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.95"
 license = "Apache-2.0"
 publish = false
+
+[workspace]
+members = ["docs/decisions/experiments"]
 
 [dependencies]
 portia = { version = "0.0.1", features = ["derive"] }

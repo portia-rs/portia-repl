@@ -4,7 +4,8 @@
 //! Sodium's `execute`, carry live rewiring of a running, strongly typed
 //! graph, and is it ergonomic to do so? The REPL keeps the types on
 //! purpose, so the friction shows. The findings are a note in the RFD
-//! repository; this crate is the harness that produced them.
+//! repository. The harness that produced them is tagged `findings-harness`;
+//! since then the REPL's state has moved into the graph.
 //!
 //! The commands, one parenthesized form per line, `;` starting a comment:
 //!
@@ -22,11 +23,15 @@
 //! | `(tick t 1000)` | An `Int` input a timer thread sets to 1, 2, 3, ..., one every 1000 ms. |
 //! | `(help)` | List the help topics: `(help commands)`, `(help fns)`, `(help all)` and `(help name)`. |
 
+mod check;
 pub mod clock;
-pub mod graph;
+mod env;
+mod graph;
+mod interpret;
 pub mod read;
 pub mod registry;
 mod repl;
+mod route;
 pub mod ty;
 
 pub use repl::Repl;

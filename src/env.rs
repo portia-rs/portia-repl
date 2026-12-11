@@ -1,0 +1,135 @@
+//! The namespace, held by the graph: every binding and every defgraph, and
+//! which bindings are watched.
+//!
+//! [`Env`] is a state, an `accumulate_mut` over what the root construct
+//! made, so collection traces through it and nothing it holds needs an
+//! anchor. Only the graph reads it: the REPL keeps no copy of its own.
+
+use std::collections::HashMap;
+
+use portia::{Input, Trace};
+
+use crate::read::Form;
+use crate::route::Key;
+use crate::ty::{Node, Type};
+
+/// Every binding and defgraph, in the order they were made, and the names
+/// being watched.
+#[derive(Clone, Default, Trace)]
+pub struct Env {
+    /// In definition order, for `graph`.
+    bindings: Vec<Binding>,
+    by_name: HashMap<String, usize>,
+    /// In definition order, for `graph`.
+    graphdefs: Vec<Graphdef>,
+    /// The watched bindings. The REPL holds their listeners.
+    watching: Vec<String>,
+}
+
+impl Env {
+    /// The binding called `name`.
+    pub fn binding(&self, name: &str) -> Option<&Binding> {
+        self.by_name.get(name).map(|&i| &self.bindings[i])
+    }
+
+    /// Every binding, in definition order.
+    pub fn bindings(&self) -> &[Binding] {
+        &self.bindings
+    }
+
+    /// The defgraph called `name`.
+    pub fn graphdef(&self, name: &str) -> Option<&Graphdef> {
+        self.graphdefs.iter().find(|graph| graph.name == name)
+    }
+
+    /// Every defgraph, in definition order.
+    pub fn graphdefs(&self) -> &[Graphdef] {
+        &self.graphdefs
+    }
+
+    /// Whether the binding called `name` is watched.
+    pub fn watched(&self, name: &str) -> bool {
+        self.watching.iter().any(|watched| watched == name)
+    }
+
+    /// Makes `change`, in place: the fold the graph's `accumulate_mut` runs.
+    pub(crate) fn apply(&mut self, change: Change) {
+        match change {
+            Change::Bind(binding) => {
+                self.by_name
+                    .insert(binding.name.clone(), self.bindings.len());
+                self.bindings.push(binding);
+            }
+            Change::Describe { name, shown, uses } => {
+                let i = self.by_name[&name];
+                self.bindings[i].shown = shown;
+                self.bindings[i].uses = uses;
+            }
+            Change::Graphdef(graph) => self.graphdefs.push(graph),
+            Change::Watch(name) => self.watching.push(name),
+            Change::Unwatch(name) => self.watching.retain(|watched| *watched != name),
+        }
+    }
+}
+
+/// A name with a fixed [`Type`] and a [`Node`].
+#[derive(Clone, Trace)]
+pub struct Binding {
+    pub name: String,
+    pub ty: Type,
+    pub node: Node,
+    pub kind: Kind,
+    /// The definition as typed, for `graph`.
+    pub shown: String,
+    /// The bindings the definition names, for the cycle check.
+    pub uses: Vec<String>,
+}
+
+/// How a binding changes once it's made.
+#[derive(Clone, Copy, Trace)]
+pub enum Kind {
+    /// `set` sends to it, routed by its key.
+    Input(Key),
+    /// Its timer sends to it.
+    Tick(Input<i64>),
+    /// `def` redefines it, routed by its key.
+    Defined(Key),
+}
+
+/// A `defgraph`: a body that names only its parameters, checked and
+/// spliced in afresh at each call.
+#[derive(Clone, Debug, Trace)]
+pub struct Graphdef {
+    pub name: String,
+    pub params: Vec<String>,
+    pub body: Form,
+    /// The `defgraph` as typed, for `graph`.
+    pub shown: String,
+}
+
+impl Graphdef {
+    /// A call with its parameters for arguments, as `(g a b)`.
+    pub fn usage(&self) -> String {
+        let params: String = self.params.iter().map(|p| format!(" {p}")).collect();
+        format!("({}{params})", self.name)
+    }
+}
+
+/// What the root construct made of a command, for [`Env::apply`].
+pub(crate) enum Change {
+    /// A new binding.
+    Bind(Binding),
+    /// A redefinition's new text and uses. Its new cell is built by the
+    /// binding's own construct, in the same transaction.
+    Describe {
+        name: String,
+        shown: String,
+        uses: Vec<String>,
+    },
+    /// A new defgraph.
+    Graphdef(Graphdef),
+    /// A binding now watched.
+    Watch(String),
+    /// A binding no longer watched.
+    Unwatch(String),
+}

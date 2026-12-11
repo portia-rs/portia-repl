@@ -1,4 +1,4 @@
-//! The commands: the table [`Repl::command`] dispatches through, and the
+//! The commands: the table [`interpret`] dispatches through, and the
 //! help each command and function shows. Help is written as Markdown:
 //! parameter names and code in backticks, examples indented four spaces.
 //!
@@ -8,7 +8,10 @@
 use crate::read::Form;
 use crate::registry::{self, Function};
 
-use super::{Checked, Repl, signature};
+use crate::check::{Checked, signature};
+use crate::env::Env;
+
+use super::{Step, def, defgraph, graph, input, set, tick, unwatch, watch};
 
 /// A command, its help, and what runs it.
 pub(super) struct Spec {
@@ -22,7 +25,7 @@ pub(super) struct Spec {
     /// The fewest and the most arguments it takes.
     arity: (usize, usize),
     /// Runs it, with a count of arguments in `arity`.
-    run: fn(&mut Repl, &[Form]) -> Checked<()>,
+    run: fn(&Env, &[Form]) -> Checked<Step>,
 }
 
 const COMMANDS: &[Spec] = &[
@@ -40,7 +43,7 @@ const COMMANDS: &[Spec] = &[
             "    (input greeting \"hi\")",
         ],
         arity: (2, 2),
-        run: |repl, args| repl.input(&args[0], &args[1]),
+        run: |env, args| input(env, &args[0], &args[1]),
     },
     Spec {
         name: "tick",
@@ -54,7 +57,7 @@ const COMMANDS: &[Spec] = &[
             "    (tick t 1000)",
         ],
         arity: (2, 2),
-        run: |repl, args| repl.tick(&args[0], &args[1]),
+        run: |env, args| tick(env, &args[0], &args[1]),
     },
     Spec {
         name: "set",
@@ -67,7 +70,7 @@ const COMMANDS: &[Spec] = &[
             "    (set n 5)",
         ],
         arity: (2, 2),
-        run: |repl, args| repl.set(&args[0], &args[1]),
+        run: |env, args| set(env, &args[0], &args[1]),
     },
     Spec {
         name: "def",
@@ -86,7 +89,7 @@ const COMMANDS: &[Spec] = &[
             "    (def label (if (eq (mod x 3) 0) \"Fizz\" (str x)))",
         ],
         arity: (2, 2),
-        run: |repl, args| repl.def(&args[0], &args[1]),
+        run: |env, args| def(env, &args[0], &args[1]),
     },
     Spec {
         name: "defgraph",
@@ -103,7 +106,7 @@ const COMMANDS: &[Spec] = &[
             "    (def fizz (word-for-mod-n x 3 \"Fizz\"))",
         ],
         arity: (3, 3),
-        run: |repl, args| repl.defgraph(&args[0], &args[1], &args[2]),
+        run: |env, args| defgraph(env, &args[0], &args[1], &args[2]),
     },
     Spec {
         name: "watch",
@@ -115,7 +118,7 @@ const COMMANDS: &[Spec] = &[
             "    (watch label)",
         ],
         arity: (1, 1),
-        run: |repl, args| repl.watch(&args[0]),
+        run: |env, args| watch(env, &args[0]),
     },
     Spec {
         name: "unwatch",
@@ -128,7 +131,7 @@ const COMMANDS: &[Spec] = &[
             "    (unwatch label)",
         ],
         arity: (1, 1),
-        run: |repl, args| repl.unwatch(&args[0]),
+        run: |env, args| unwatch(env, &args[0]),
     },
     Spec {
         name: "graph",
@@ -139,10 +142,7 @@ const COMMANDS: &[Spec] = &[
             "`name : Type = definition`, in the order they were made.",
         ],
         arity: (0, 0),
-        run: |repl, _| {
-            repl.graph();
-            Ok(())
-        },
+        run: |env, _| Ok(graph(env)),
     },
     Spec {
         name: "help",
@@ -155,7 +155,7 @@ const COMMANDS: &[Spec] = &[
             "reserved, so no binding or defgraph can take them.",
         ],
         arity: (0, 1),
-        run: |repl, args| repl.help(args.first()),
+        run: |env, args| help(env, args.first()),
     },
 ];
 
@@ -174,7 +174,7 @@ const INDEX: [[&str; 2]; 4] = [
 ];
 
 /// Why no binding or defgraph can take `name`, if none can.
-pub(super) fn reserved(name: &str) -> Option<&'static str> {
+pub(crate) fn reserved(name: &str) -> Option<&'static str> {
     if COMMANDS.iter().any(|command| command.name == name) {
         Some("a command")
     } else if TOPICS.contains(&name) {
@@ -184,120 +184,111 @@ pub(super) fn reserved(name: &str) -> Option<&'static str> {
     }
 }
 
-impl Repl {
-    /// One command: a list whose head names it, with the count of
-    /// arguments it takes.
-    pub(super) fn command(&mut self, form: &Form) -> Checked<()> {
-        let cannot = || format!("cannot read `{form}`: a command is a list, such as `(help)`");
-        let Form::List(forms) = form else {
-            return Err(cannot());
+/// One command: a list whose head names it, with the count of arguments
+/// it takes, checked against `env`.
+pub(crate) fn interpret(env: &Env, form: &Form) -> Checked<Step> {
+    let cannot = || format!("cannot read `{form}`: a command is a list, such as `(help)`");
+    let Form::List(forms) = form else {
+        return Err(cannot());
+    };
+    let Some((Form::Symbol(head), args)) = forms.split_first() else {
+        return Err(cannot());
+    };
+    let Some(command) = COMMANDS.iter().find(|command| command.name == head) else {
+        return Err(format!(
+            "no command named {head}; `(help commands)` lists them"
+        ));
+    };
+    let (fewest, most) = command.arity;
+    if !(fewest..=most).contains(&args.len()) {
+        let takes = if fewest == most {
+            fewest.to_string()
+        } else {
+            format!("{fewest} or {most}")
         };
-        let Some((Form::Symbol(head), args)) = forms.split_first() else {
-            return Err(cannot());
-        };
-        let Some(command) = COMMANDS.iter().find(|command| command.name == head) else {
-            return Err(format!(
-                "no command named {head}; `(help commands)` lists them"
-            ));
-        };
-        let (fewest, most) = command.arity;
-        if !(fewest..=most).contains(&args.len()) {
-            let takes = if fewest == most {
-                fewest.to_string()
-            } else {
-                format!("{fewest} or {most}")
-            };
-            return Err(format!(
-                "{head} takes {takes} arguments, not {}: {}",
-                args.len(),
-                command.usage
-            ));
-        }
-        (command.run)(self, args)
+        return Err(format!(
+            "{head} takes {takes} arguments, not {}: {}",
+            args.len(),
+            command.usage
+        ));
     }
+    (command.run)(env, args)
+}
 
-    /// `(help)`, `(help commands)`, `(help fns)`, `(help all)` or
-    /// `(help name)`.
-    fn help(&mut self, topic: Option<&Form>) -> Checked<()> {
-        let Some(topic) = topic else {
-            self.say_all(table(INDEX.map(|row| row.map(String::from))));
-            return Ok(());
-        };
-        let Form::Symbol(name) = topic else {
-            return Err(format!("{topic} is not a topic; `(help)` lists them"));
-        };
-        let lines = match name.as_str() {
-            "commands" => commands(),
-            "fns" => self.fns(),
-            "all" => {
-                let mut lines = commands();
-                lines.push(String::new());
-                lines.extend(self.fns());
-                lines
-            }
-            name => self.detail(name).ok_or_else(|| {
-                format!("no command or function named {name}; `(help)` lists the topics")
-            })?,
-        };
-        self.say_all(lines);
-        Ok(())
-    }
-
-    /// The registry's functions, then the defgraphs, apart.
-    fn fns(&self) -> Vec<String> {
-        let mut rows = Vec::new();
-        let mut functions = registry::all().iter().peekable();
-        while let Some(first) = functions.next() {
-            rows.push(vec![
-                first.doc.usage.to_string(),
-                typed(first),
-                first.doc.summary.to_string(),
-            ]);
-            while let Some(overload) = functions.next_if(|f| f.name == first.name) {
-                rows.push(vec![String::new(), typed(overload), String::new()]);
-            }
-        }
-        let mut lines = table(rows);
-        if !self.graphdefs.is_empty() {
+/// `(help)`, `(help commands)`, `(help fns)`, `(help all)` or
+/// `(help name)`.
+fn help(env: &Env, topic: Option<&Form>) -> Checked<Step> {
+    let Some(topic) = topic else {
+        return Ok(Step::Say(table(INDEX.map(|row| row.map(String::from)))));
+    };
+    let Form::Symbol(name) = topic else {
+        return Err(format!("{topic} is not a topic; `(help)` lists them"));
+    };
+    let lines = match name.as_str() {
+        "commands" => commands(),
+        "fns" => fns(env),
+        "all" => {
+            let mut lines = commands();
             lines.push(String::new());
-            lines.extend(table(
-                self.graphdefs
-                    .iter()
-                    .map(|graph| vec![graph.usage(), "defgraph".to_string()]),
-            ));
+            lines.extend(fns(env));
+            lines
         }
-        lines
-    }
+        name => detail(env, name).ok_or_else(|| {
+            format!("no command or function named {name}; `(help)` lists the topics")
+        })?,
+    };
+    Ok(Step::Say(lines))
+}
 
-    /// `(help name)` of a command, a function, or a defgraph.
-    fn detail(&self, name: &str) -> Option<Vec<String>> {
-        if let Some(command) = COMMANDS.iter().find(|command| command.name == name) {
-            let mut lines = vec![command.usage.to_string(), String::new()];
-            lines.extend(command.detail.iter().map(|line| line.to_string()));
-            return Some(lines);
+/// The registry's functions, then the defgraphs, apart.
+fn fns(env: &Env) -> Vec<String> {
+    let mut rows = Vec::new();
+    let mut functions = registry::all().iter().peekable();
+    while let Some(first) = functions.next() {
+        rows.push(vec![
+            first.doc.usage.to_string(),
+            typed(first),
+            first.doc.summary.to_string(),
+        ]);
+        while let Some(overload) = functions.next_if(|f| f.name == first.name) {
+            rows.push(vec![String::new(), typed(overload), String::new()]);
         }
-        let mut functions = registry::named(name).peekable();
-        if let Some(first) = functions.peek() {
-            let mut lines = vec![first.doc.usage.to_string()];
-            let detail = first.doc.detail;
-            lines.extend(functions.map(|f| format!("    {}", typed(f))));
-            lines.push(String::new());
-            lines.extend(detail.iter().map(|line| line.to_string()));
-            return Some(lines);
-        }
-        let graph = self.graphdef(name)?;
-        Some(vec![
-            graph.usage(),
-            String::new(),
-            format!("    {}", graph.shown),
-        ])
     }
+    let mut lines = table(rows);
+    let graphdefs = env.graphdefs();
+    if !graphdefs.is_empty() {
+        lines.push(String::new());
+        lines.extend(table(
+            graphdefs
+                .iter()
+                .map(|graph| vec![graph.usage(), "defgraph".to_string()]),
+        ));
+    }
+    lines
+}
 
-    fn say_all(&self, lines: Vec<String>) {
-        for line in lines {
-            self.say(line);
-        }
+/// `(help name)` of a command, a function, or a defgraph.
+fn detail(env: &Env, name: &str) -> Option<Vec<String>> {
+    if let Some(command) = COMMANDS.iter().find(|command| command.name == name) {
+        let mut lines = vec![command.usage.to_string(), String::new()];
+        lines.extend(command.detail.iter().map(|line| line.to_string()));
+        return Some(lines);
     }
+    let mut functions = registry::named(name).peekable();
+    if let Some(first) = functions.peek() {
+        let mut lines = vec![first.doc.usage.to_string()];
+        let detail = first.doc.detail;
+        lines.extend(functions.map(|f| format!("    {}", typed(f))));
+        lines.push(String::new());
+        lines.extend(detail.iter().map(|line| line.to_string()));
+        return Some(lines);
+    }
+    let graph = env.graphdef(name)?;
+    Some(vec![
+        graph.usage(),
+        String::new(),
+        format!("    {}", graph.shown),
+    ])
 }
 
 /// The space between two columns.
