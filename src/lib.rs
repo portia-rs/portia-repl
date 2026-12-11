@@ -24,13 +24,13 @@
 
 mod check;
 pub mod clock;
-pub mod env;
-pub mod graph;
+mod env;
+mod graph;
 mod interpret;
 pub mod read;
 pub mod registry;
 mod repl;
-pub mod route;
+mod route;
 pub mod ty;
 
 pub use repl::Repl;
