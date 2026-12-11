@@ -28,7 +28,8 @@ outside the graph:
 - `Made`, a slot a listener fills so `Repl` can pick up what the construct
   built, and the `Anchored` that keeps it alive meanwhile
 
-The harness as it stood is tagged `findings-harness`.
+The harness as it stood is tagged
+[`findings-harness`](https://github.com/portia-rs/portia-repl/tree/findings-harness).
 
 The goal now is for the REPL to be mostly a Portia program: lines in, effects
 out, with the driver keeping only what has to be I/O. That tests Portia much
@@ -38,15 +39,6 @@ Portia to want.
 Four things had to be true for this to work, and each was checked against
 `portia 0.0.1` between 2026-11-29 and 2026-12-08.
 
-> **2026-12-10 (after the decision):** the experiment this section quotes was
-> deleted when the record was implemented, since the REPL now is what it
-> modelled. Commit `ef5a0df` holds it, as
-> `docs/decisions/experiments/src/bin/0002-the-repl-s-state-lives-in-the-graph.rs`,
-> and runs with
-> `cargo run --release -p adr-research --bin 0002-the-repl-s-state-lives-in-the-graph`.
-> Its second part checks promises Portia makes about a timer's token, and
-> belongs in Portia's tests.
-
 **A namespace can be a cell, with nothing anchored.** A `cell_loop` of an `Env`
 holding cells, snapshotted by a checker, built from by a construct, and folded
 back by an `accumulate`, keeps its bindings alive through collection because
@@ -55,7 +47,11 @@ as a stream. Nothing depends on the order nodes evaluate in. And it all holds
 the same with `accumulate_mut` closed into a `state_loop`, which changes `Env`
 in place instead of cloning it on every change: the run asserts that both
 print the same lines, live counts included, under every order.
-`0002-the-repl-s-state-lives-in-the-graph` prints:
+`0002-the-repl-s-state-lives-in-the-graph`, an experiment retired when this
+record was implemented, prints the following. The tag
+[`adr-0002-experiment`](https://github.com/portia-rs/portia-repl/tree/adr-0002-experiment)
+holds it, and from a checkout of the tag it runs with
+`cargo run --release -p adr-research --bin 0002-the-repl-s-state-lives-in-the-graph`.
 
 ```text
 live after the build:             7
@@ -75,9 +71,11 @@ the same with accumulate_mut in a state_loop, under each of them
 built over the stream that fired. `Source::construct`'s doc says so: "what it
 builds exists from t on, t included: a hold built over a stream that fires at t
 holds that event after t". It doesn't name the case of the construct's own
-input shared into the closure, so it was checked by experiment too, under the
-plain order and five shuffle seeds. A doc change is proposed in the handoff
-note of 2026-11-30.
+input shared into the closure, which is how each binding's select is built.
+The first law of the router below checks that case: a select built in a
+construct over the shared stream takes the event that triggered the
+construct, under the plain order and five shuffle seeds. A doc change is
+proposed in the handoff note of 2026-11-30.
 
 **Dispatch by key has a denotation, and a filter-backed version meets it.**
 `route key s` mints keys with `select_fresh`, and each select is
@@ -227,9 +225,15 @@ What it costs:
   it back with a coalescing command input whose events the router dispatches
   one by one, if one ever earns it.
 - **Tests change.** The transcript tests stay as they are, and they're what
-  keeps this honest. The helpers in `tests/common` reach past `Repl` into
-  `Graph`, `Made` and `InputToken`, and are rewritten. The harness's
-  `ManualClock` survives, since `Clock::start` doesn't change. About a dozen
+  keeps this honest. The helpers in `tests/common` that reach past `Repl` into
+  `Graph`, `Made` and `InputToken` go, and every test drives the REPL through
+  `Repl`. The harness's `ManualClock` survives, since `Clock::start` doesn't
+  change. `tests/unchecked.rs` goes too. It drove the graph past the checks to
+  show that a cyclic or a type-changing redefinition poisons the runtime, and
+  with lines as the only way in, nothing reaches the graph past the checks. So
+  nothing here checks what a checker bug does any more; the two panics are
+  Portia's behaviour, and belong in its tests. One test is added: a tick keeps
+  ticking after a collection, since only `Env` holds its input. About a dozen
   tests assert exact node counts. Neither `Env` as a cell nor routing changes
   them: a binding is still four nodes, with its select where its `Input<Def>`
   was, and an input still two.
@@ -252,7 +256,7 @@ graph, but no cell would hold it, collection couldn't trace it, and nothing
 else in the graph could read it. Ruled out by "closures only build."
 
 **A filter per binding over a shared stream of cloned commands.** The obvious
-shape, and what experiment 2 did. Every command is cloned once per binding,
+shape. Every command is cloned once per binding,
 and dispatch is O(bindings). Kept only as the router's stand-in, with the
 commands in an `Rc` so a clone is cheap.
 
