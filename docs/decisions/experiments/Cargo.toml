@@ -12,5 +12,3 @@ publish = false
 description = "Experiments backing the decision records in docs/decisions/"
 
 [dependencies]
-portia-repl = { path = "../../.." }
-portia = { version = "0.0.1", features = ["derive"] }

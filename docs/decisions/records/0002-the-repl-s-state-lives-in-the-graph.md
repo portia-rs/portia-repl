@@ -1,12 +1,13 @@
 # 0002 -- The REPL's state lives in the graph
 
 <details>
-<summary><strong>Status:</strong> Accepted 2026-12-10</summary>
+<summary><strong>Status:</strong> Implemented 2026-12-10</summary>
 
 | Date | Transition |
 | --- | --- |
 | 2026-12-01 | Drafted |
 | 2026-12-10 | Accepted |
+| 2026-12-10 | Implemented |
 
 </details>
 
@@ -37,6 +38,15 @@ Portia to want.
 Four things had to be true for this to work, and each was checked against
 `portia 0.0.1` between 2026-11-29 and 2026-12-08.
 
+> **2026-12-10 (after the decision):** the experiment this section quotes was
+> deleted when the record was implemented, since the REPL now is what it
+> modelled. Commit `ef5a0df` holds it, as
+> `docs/decisions/experiments/src/bin/0002-the-repl-s-state-lives-in-the-graph.rs`,
+> and runs with
+> `cargo run --release -p adr-research --bin 0002-the-repl-s-state-lives-in-the-graph`.
+> Its second part checks promises Portia makes about a timer's token, and
+> belongs in Portia's tests.
+
 **A namespace can be a cell, with nothing anchored.** A `cell_loop` of an `Env`
 holding cells, snapshotted by a checker, built from by a construct, and folded
 back by an `accumulate`, keeps its bindings alive through collection because
@@ -45,8 +55,7 @@ as a stream. Nothing depends on the order nodes evaluate in. And it all holds
 the same with `accumulate_mut` closed into a `state_loop`, which changes `Env`
 in place instead of cloning it on every change: the run asserts that both
 print the same lines, live counts included, under every order.
-[`0002-the-repl-s-state-lives-in-the-graph`](../experiments/src/bin/0002-the-repl-s-state-lives-in-the-graph.rs)
-prints:
+`0002-the-repl-s-state-lives-in-the-graph` prints:
 
 ```text
 live after the build:             7
