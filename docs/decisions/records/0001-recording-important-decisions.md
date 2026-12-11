@@ -1,11 +1,13 @@
 # 0001 -- Recording important decisions
 
 <details>
-<summary><strong>Status:</strong> Drafted 2026-12-01</summary>
+<summary><strong>Status:</strong> Implemented 2026-12-11</summary>
 
 | Date | Transition |
 | --- | --- |
 | 2026-12-01 | Drafted |
+| 2026-12-11 | Accepted |
+| 2026-12-11 | Implemented |
 
 </details>
 
