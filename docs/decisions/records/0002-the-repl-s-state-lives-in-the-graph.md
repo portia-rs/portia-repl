@@ -72,7 +72,9 @@ note of 2026-11-30.
 **Dispatch by key has a denotation, and a filter-backed version meets it.**
 `route key s` mints keys with `select_fresh`, and each select is
 `filter (λa. key a == Some k) s`. Its laws, as property tests under six orders,
-are in Portia's `portia/tests/route.rs`, uncommitted as of 2026-12-01:
+are in Portia's
+[`portia/tests/route.rs`](https://github.com/portia-rs/portia/blob/2839bc9a616d6f24d43c310e36e7055af4756a9f/portia/tests/route.rs),
+on the `router-laws` branch:
 
 1. a select carries exactly what a filter on its key carries, including at
    the instant it was built
@@ -139,8 +141,11 @@ carry different things, not to guard against this.
 **The router is filter-backed until Portia has one**
 ([portia#20](https://github.com/portia-rs/portia/issues/20)). The REPL reaches
 it only through `route` and `select_fresh`, so Portia's version replaces one
-file. The laws in `portia/tests/route.rs` are the contract it has to meet. In
-Portia, a second select of one key will require `Clone`, as `share` does.
+file. The laws in `portia/tests/route.rs` are the contract it has to meet.
+There are no duplicate selects until something needs one: minted keys rule them
+out, and a consumer that wants several readers of one key shares its select,
+narrowed first, so the `Clone` bound and its cost fall on the narrow type rather
+than the whole command.
 
 **Values that arrive through a `Command` are routed; values from an
 independent source get their own `Input`, held by that source.** It's the
