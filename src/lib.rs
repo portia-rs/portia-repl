@@ -4,7 +4,8 @@
 //! Sodium's `execute`, carry live rewiring of a running, strongly typed
 //! graph, and is it ergonomic to do so? The REPL keeps the types on
 //! purpose, so the friction shows. The findings are a note in the RFD
-//! repository; this crate is the harness that produced them.
+//! repository. The harness that produced them is tagged `findings-harness`;
+//! since then the REPL's state has moved into the graph.
 //!
 //! The commands, one parenthesized form per line, `;` starting a comment:
 //!
