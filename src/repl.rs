@@ -1,6 +1,6 @@
-//! The REPL layer: reads a line, sends its form to the graph, which checks
-//! it against [`Type`](crate::ty::Type) tags and the binding namespace,
-//! and does the effects that come back. It never handles a binding's value;
+//! The REPL layer: sends a line to the graph, which reads it and checks it
+//! against [`Type`](crate::ty::Type) tags and the binding namespace, and
+//! does the effects that come back. It never handles a binding's value;
 //! a literal in a command is the one value it carries, into the graph.
 
 use std::cell::RefCell;
@@ -14,7 +14,6 @@ use crate::check::Checked;
 use crate::clock::{Clock, WallClock};
 use crate::env::{Binding, Env, Kind};
 use crate::graph::{Effect, Graph};
-use crate::read::read;
 use crate::ty::Node;
 
 /// The REPL: one running graph, which holds the bindings in its [`Env`],
@@ -63,12 +62,7 @@ impl Repl {
 
     /// Runs one line, and returns what it printed, watch lines included.
     pub fn run(&mut self, line: &str) -> Vec<String> {
-        let effects = match read(line) {
-            Ok(None) => Vec::new(),
-            Ok(Some(form)) => self.graph.send(form),
-            Err(message) => vec![Effect::Error(message)],
-        };
-        for effect in effects {
+        for effect in self.graph.send(line.to_string()) {
             if let Err(message) = self.perform(effect) {
                 self.say(format!("error: {message}"));
             }

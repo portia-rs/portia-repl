@@ -1,6 +1,6 @@
-//! What a line means: each command a function of the [`Env`] it checks
-//! against, returning the [`Step`] it asks for. Nothing here touches the
-//! graph, the clock or the output: the graph runs it in a snapshot of
+//! What a line means: read, then each command a function of the [`Env`] it
+//! checks against, returning the [`Step`] it asks for. Nothing here touches
+//! the graph, the clock or the output: the graph runs it in a snapshot of
 //! `Env`, and [`Repl::perform`](crate::Repl::perform) does the effects.
 
 use std::rc::Rc;
@@ -11,7 +11,7 @@ use crate::check::{
 };
 use crate::env::{Env, Graphdef, Kind};
 use crate::graph::{Command, Effect};
-use crate::read::Form;
+use crate::read::{Form, read};
 use crate::registry;
 use crate::ty::{Literal, Node};
 
@@ -19,10 +19,17 @@ mod commands;
 
 pub(crate) use commands::{interpret, reserved};
 
+/// A line read and checked: `Ok(None)` if it holds no form. A read error
+/// and a check error are the same to the REPL.
+pub(crate) fn line(env: &Env, line: &str) -> Checked<Option<Step>> {
+    read(line)?.map(|form| interpret(env, &form)).transpose()
+}
+
 /// Parts a checked line into what the graph builds and what the REPL does.
-pub(crate) fn split(checked: Checked<Step>) -> (Option<Rc<Command>>, Option<Effect>) {
+pub(crate) fn split(checked: Checked<Option<Step>>) -> (Option<Rc<Command>>, Option<Effect>) {
     let step = match checked {
-        Ok(step) => step,
+        Ok(Some(step)) => step,
+        Ok(None) => return (None, None),
         Err(message) => return (None, Some(Effect::Error(message))),
     };
     match step {
@@ -45,7 +52,7 @@ pub(crate) fn split(checked: Checked<Step>) -> (Option<Rc<Command>>, Option<Effe
 }
 
 /// What a checked line asks for, decided against the [`Env`] alone. The
-/// graph runs [`interpret`] in a snapshot of `Env`, and [`split`] parts its
+/// graph runs [`line()`] in a snapshot of `Env`, and [`split`] parts its
 /// result into a command for the graph and an [`Effect`] for the REPL.
 pub(crate) enum Step {
     /// A command for the graph: `input`, `def`, `set` and `defgraph`.
