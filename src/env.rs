@@ -1,8 +1,9 @@
-//! The namespace, held by the graph: every binding and every defgraph.
+//! The namespace, held by the graph: every binding and every defgraph, and
+//! which bindings are watched.
 //!
 //! [`Env`] is a state, an `accumulate_mut` over what the root construct
 //! made, so collection traces through it and nothing it holds needs an
-//! anchor. The REPL samples it, and never keeps a copy of its own.
+//! anchor. Only the graph reads it: the REPL keeps no copy of its own.
 
 use std::collections::HashMap;
 
@@ -12,7 +13,8 @@ use crate::read::Form;
 use crate::route::Key;
 use crate::ty::{Node, Type};
 
-/// Every binding and defgraph, in the order they were made.
+/// Every binding and defgraph, in the order they were made, and the names
+/// being watched.
 #[derive(Clone, Default, Trace)]
 pub struct Env {
     /// In definition order, for `graph`.
@@ -20,6 +22,8 @@ pub struct Env {
     by_name: HashMap<String, usize>,
     /// In definition order, for `graph`.
     graphdefs: Vec<Graphdef>,
+    /// The watched bindings. The REPL holds their listeners.
+    watching: Vec<String>,
 }
 
 impl Env {
@@ -43,6 +47,11 @@ impl Env {
         &self.graphdefs
     }
 
+    /// Whether the binding called `name` is watched.
+    pub fn watched(&self, name: &str) -> bool {
+        self.watching.iter().any(|watched| watched == name)
+    }
+
     /// Makes `change`, in place: the fold the graph's `accumulate_mut` runs.
     pub(crate) fn apply(&mut self, change: Change) {
         match change {
@@ -57,6 +66,8 @@ impl Env {
                 self.bindings[i].uses = uses;
             }
             Change::Graphdef(graph) => self.graphdefs.push(graph),
+            Change::Watch(name) => self.watching.push(name),
+            Change::Unwatch(name) => self.watching.retain(|watched| *watched != name),
         }
     }
 }
@@ -117,4 +128,8 @@ pub(crate) enum Change {
     },
     /// A new defgraph.
     Graphdef(Graphdef),
+    /// A binding now watched.
+    Watch(String),
+    /// A binding no longer watched.
+    Unwatch(String),
 }

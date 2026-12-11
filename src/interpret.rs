@@ -13,7 +13,7 @@ use crate::env::{Env, Graphdef, Kind};
 use crate::graph::{Command, Effect};
 use crate::read::{Form, read};
 use crate::registry;
-use crate::ty::{Literal, Node};
+use crate::ty::Literal;
 
 mod commands;
 
@@ -37,8 +37,6 @@ pub(crate) fn split(checked: Checked<Option<Step>>) -> (Option<Rc<Command>>, Opt
     match step {
         Step::Send(command) => (Some(Rc::new(command)), None),
         Step::Say(lines) => (None, Some(Effect::Say(lines))),
-        Step::Watch { name, node } => (None, Some(Effect::Watch { name, node })),
-        Step::Unwatch(name) => (None, Some(Effect::Unwatch(name))),
     }
 }
 
@@ -46,15 +44,10 @@ pub(crate) fn split(checked: Checked<Option<Step>>) -> (Option<Rc<Command>>, Opt
 /// graph runs [`line()`] in a snapshot of `Env`, and [`split`] parts its
 /// result into a command for the graph and an [`Effect`] for the REPL.
 pub(crate) enum Step {
-    /// A command for the graph: `input`, `tick`, `def`, `set` and
-    /// `defgraph`.
+    /// A command for the graph: every command but `help` and `graph`.
     Send(Command),
     /// Lines to print: `help` and `graph`.
     Say(Vec<String>),
-    /// A listener to add on a binding's node, printing as `name`.
-    Watch { name: String, node: Node },
-    /// The listener on `name` to remove.
-    Unwatch(String),
 }
 
 /// `(input x 0)`: a new input whose type is the literal's.
@@ -191,15 +184,22 @@ fn set(env: &Env, name: &Form, literal: &Form) -> Checked<Step> {
 /// `(watch y)`: prints `y = value` now and at every step.
 fn watch(env: &Env, name: &Form) -> Checked<Step> {
     let binding = lookup(env, name)?;
-    Ok(Step::Watch {
+    if env.watched(&binding.name) {
+        return Err(format!("already watching {}", binding.name));
+    }
+    Ok(Step::Send(Command::Watch {
         name: binding.name.clone(),
         node: binding.node,
-    })
+    }))
 }
 
 /// `(unwatch y)`: stops the printing `(watch y)` started.
 fn unwatch(env: &Env, name: &Form) -> Checked<Step> {
-    Ok(Step::Unwatch(lookup(env, name)?.name.clone()))
+    let name = &lookup(env, name)?.name;
+    if !env.watched(name) {
+        return Err(format!("not watching {name}"));
+    }
+    Ok(Step::Send(Command::Unwatch(name.clone())))
 }
 
 /// `(graph)`: every defgraph, and every binding, its type and its

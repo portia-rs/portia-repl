@@ -4,6 +4,7 @@
 //! a literal in a command is the one value it carries, into the graph.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 use std::task::Waker;
@@ -19,7 +20,8 @@ use crate::ty::Node;
 /// REPL keeps outside it: the clock, the watches' listeners and the output.
 pub struct Repl {
     graph: Graph,
-    watching: Vec<(String, Listener)>,
+    /// The listener of each watched binding, by name.
+    watching: HashMap<String, Listener>,
     out: Rc<RefCell<Vec<String>>>,
     clock: Box<dyn Clock>,
 }
@@ -34,7 +36,7 @@ impl Repl {
     pub fn with_clock(clock: impl Clock + 'static) -> Repl {
         Repl {
             graph: Graph::new(),
-            watching: Vec::new(),
+            watching: HashMap::new(),
             out: Rc::default(),
             clock: Box::new(clock),
         }
@@ -82,8 +84,8 @@ impl Repl {
     }
 
     /// Does what a line's transaction asked for: the one place a line
-    /// touches the clock, the listeners or the output. A watch is checked
-    /// against the watches here, since they are not in [`Env`](crate::env::Env).
+    /// touches the clock, the listeners or the output. The graph has
+    /// checked each effect, and recorded its watches in its namespace.
     fn perform(&mut self, effect: Effect) -> Checked<()> {
         match effect {
             Effect::Error(message) => return Err(message),
@@ -93,9 +95,6 @@ impl Repl {
             }
             Effect::Say(lines) => lines.into_iter().for_each(|line| self.say(line)),
             Effect::Watch { name, node } => {
-                if self.watching.iter().any(|(watched, _)| *watched == name) {
-                    return Err(format!("already watching {name}"));
-                }
                 let print = Printer {
                     out: self.out.clone(),
                     label: name.clone(),
@@ -106,17 +105,12 @@ impl Repl {
                     Node::BoolCell(cell) => runtime.listen_cell(cell, move |p| print.line(p)),
                     Node::StrCell(cell) => runtime.listen_cell(cell, move |text| print.line(text)),
                 };
-                self.watching.push((name, listener));
+                self.watching.insert(name, listener);
             }
             Effect::Unwatch(name) => {
-                let Some(i) = self
-                    .watching
-                    .iter()
-                    .position(|(watched, _)| *watched == name)
-                else {
-                    return Err(format!("not watching {name}"));
+                let Some(listener) = self.watching.remove(&name) else {
+                    unreachable!("portia-repl: the checks unwatch only a watch")
                 };
-                let (_, listener) = self.watching.remove(i);
                 listener.unlisten();
             }
         }

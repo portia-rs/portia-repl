@@ -118,6 +118,10 @@ pub enum Command {
     },
     /// A defgraph, which builds nothing.
     Defgraph(Graphdef),
+    /// A watch on a binding's node, whose listener the REPL adds.
+    Watch { name: String, node: Node },
+    /// The end of a watch, whose listener the REPL removes.
+    Unwatch(String),
 }
 
 impl Command {
@@ -217,8 +221,9 @@ impl Default for Graph {
 }
 
 /// The root construct's closure: what a command makes, what `Env` records
-/// of it, and the timer a tick asks the REPL to start. A set makes nothing
-/// here; its input's select takes it.
+/// of it, and what it asks the REPL to do: start a tick's timer, or add or
+/// remove a watch's listener. A set makes nothing here; its input's select
+/// takes it.
 fn make(
     b: &mut BuildContext,
     router: &Router<Command>,
@@ -280,6 +285,17 @@ fn make(
             uses: uses.clone(),
         },
         Command::Defgraph(graph) => Change::Graphdef(graph.clone()),
+        Command::Watch { name, node } => {
+            let watch = Effect::Watch {
+                name: name.clone(),
+                node: *node,
+            };
+            return (Some(Change::Watch(name.clone())), Some(watch));
+        }
+        Command::Unwatch(name) => {
+            let unwatch = Effect::Unwatch(name.clone());
+            return (Some(Change::Unwatch(name.clone())), Some(unwatch));
+        }
     };
     (Some(change), None)
 }
