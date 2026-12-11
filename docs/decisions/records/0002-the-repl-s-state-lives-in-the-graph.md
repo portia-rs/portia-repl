@@ -112,13 +112,12 @@ and a debug build panics with "portia: a send to a collected input". Checked
 ## Decision
 
 **All of the REPL's state lives in cells.** `Env` is a cell: an
-`accumulate_mut`, closed into a `state_loop`, of each binding's record and the
-defgraphs. It's a `State`, so it has no stream view, and nothing here wants
-one: watches follow bindings' cells, and a timer's token comes out of the
-construct that built it.
-Commands carry the metadata a binding needs, the construct emits the whole
-record, and `Repl` keeps only the runtime, its inputs and the output buffer.
-Whatever `Repl` needs to know, it samples from `Env`.
+`accumulate_mut`, closed into a `state_loop`, of each binding's record, the
+defgraphs, and the names being watched. It's a `State`, so it has no stream
+view, and nothing here wants one: a timer's token and a watch's node come out
+of the construct, as effects. Commands carry the metadata a binding needs, the
+construct emits the whole record, and `Repl` keeps only the graph, the clock,
+the watches' listeners and the output buffer. It never reads `Env`.
 
 **Closures only build.** `construct` takes an `FnMut`, and stashing state in
 the closure would hide it from the graph and prove nothing. The one exception
@@ -137,10 +136,11 @@ doesn't exist until the select mints it, so no event reaches a select at the
 instant it's built. Commands are shaped `Define` or `Redefine` because they
 carry different things, not to guard against this.
 
-**The router is filter-backed until Portia has one.** The REPL reaches it only
-through `route` and `select_fresh`, so Portia's version replaces one file. The
-laws in `portia/tests/route.rs` are the contract it has to meet. In Portia, a
-second select of one key will require `Clone`, as `share` does.
+**The router is filter-backed until Portia has one**
+([portia#20](https://github.com/portia-rs/portia/issues/20)). The REPL reaches
+it only through `route` and `select_fresh`, so Portia's version replaces one
+file. The laws in `portia/tests/route.rs` are the contract it has to meet. In
+Portia, a second select of one key will require `Clone`, as `share` does.
 
 **Values that arrive through a `Command` are routed; values from an
 independent source get their own `Input`, held by that source.** It's the
@@ -155,9 +155,19 @@ producer of a value that sends it, and only I/O code can send.
   `Clock::start`, whose signature stays as it is. The construct doesn't anchor
   the token: `Env` is what keeps it alive.
 
+**The graph decides, and the driver holds the resources.** A timer thread and
+a listener are I/O, so they live outside the graph, but whether one starts is
+the graph's call. The construct emits a timer's `Input` in `StartTimer`, and a
+watched binding's node in `Watch`. `Env` records the watched names, so "already
+watching" and "not watching" are checks like any other, and the driver keeps
+only a listener handle for each name. A watch is a listener because a listener
+is Portia's way out of the graph, and the in-graph alternative costs a rebuild
+at every watch.
+
 **The boundary is lines in, effects out.** The driver sends lines to one
 `Input<String>`, and each timer thread sends to its own input. The graph emits
-a stream of effects: lines to print, and timers to start.
+a stream of effects: lines to print, errors, timers to start, and listeners to
+add and remove.
 
 **The order:**
 
@@ -167,8 +177,8 @@ a stream of effects: lines to print, and timers to start.
    lines. `Env` stays plain data that knows nothing of the reader, the
    registry or the commands, and the checker is its client.
 3. Ticks as effects carrying their timer's `Input`.
-4. Watches, as a merge of each watched binding's `steps_with_current`, rebuilt
-   by a construct and followed by `switch_stream`.
+4. Watches recorded in `Env`, with their checks in the checker, and
+   performed as listeners.
 
 ## Consequences
 
@@ -262,6 +272,25 @@ already in the graph, so the graph would have to hand it back out as an effect
 for the driver to send. That's a second transaction per set, which breaks one
 line being one transaction, and puts the driver back in charge of when a set
 lands.
+
+**Watches as a switched merge inside the graph.** A construct rebuilds a merge
+of the watched bindings' steps at each watch and unwatch, and a
+`switch_stream` follows the newest merge. It would take the last listeners out
+of the driver, and turn watch output into lines to print.
+
+Two things count against it. Portia has no merge whose inputs change
+incrementally ([portia#19](https://github.com/portia-rs/portia/issues/19)), so
+every watch and unwatch builds the whole merge again, O(n) nodes for n watches,
+where a listener costs one. And the obvious way to print a watch's current
+value doesn't work. A merge of each binding's `steps_with_current` would carry
+it, but `switch_stream` moves to a new stream only at the commit of the instant
+that built it, as its doc says, and `steps_with_current` fires in that instant,
+before the move, so the value is lost. The construct would have to `sample` the
+new binding and emit its line beside the merge, with `steps` in the merge
+instead.
+
+All of that buys two pure checks, which recording watches in `Env` buys anyway.
+If Portia gains an incremental merge, this is worth asking again.
 
 **Wait for Portia's router.** The REPL doesn't need O(1) dispatch to be
 restructured, and the filter-backed `route` gives it the same shape. The two
