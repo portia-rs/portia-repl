@@ -10,14 +10,16 @@ someone's working tree cannot be re-run at all.
 
 ## Layout
 
-This directory is a sub-project of the main build. It depends on the project by
-path rather than on a published version, is never published itself, and is
-covered by the same checks -- lint, type check, tests -- as anything else in the
-repository, because an experiment is still code someone runs, and not publishing
-it is no reason to skip that. An experiment routed here because the playground
-could not supply a dependency brings that dependency with it, into this
-sub-project and so into the repository; [Retirement](#retirement) says when it
-leaves. How it joins the build, and what it is called, the project says here:
+This directory is a sub-project of the main build. When an experiment needs the
+project's code, the sub-project depends on the project by path rather than on a
+published version, and the dependency leaves with the last experiment that uses
+it, like any other. It is never published itself, and is covered by the same
+checks -- lint, type check, tests -- as anything else in the repository, because
+an experiment is still code someone runs, and not publishing it is no reason to
+skip that. An experiment routed here because the playground could not supply a
+dependency brings that dependency with it, into this sub-project and so into the
+repository; [Retirement](#retirement) says when it leaves. How it joins the
+build, and what it is called, the project says here:
 
 > **Sub-project:** a member of the Cargo workspace, the crate `adr-research`
 > in this directory. Its entry points are binaries in `src/bin/`, and
