@@ -1,5 +1,19 @@
 # Contributing
 
+## Every convention has one owner
+
+Each convention in this repository is owned by one document, and anywhere else
+it appears is a restatement. The rules for decision records are owned by
+[`docs/decisions/README.md`](docs/decisions/README.md), and what this file and
+`CLAUDE.md` say about them restates it. To change a convention, change its
+owner first, then every restatement. A restatement that has fallen behind is
+worse than none, because it is read with the same confidence as the owner.
+
+Anything normative -- a convention, a gate, a process, anything that changes
+what someone does -- has to reach this file. `CLAUDE.md` briefs agents, and may
+say the same thing in a different register, but a rule that appears only there
+is a rule the people doing the work never saw.
+
 ## Architecture decision records
 
 Decisions whose *reasoning* is the valuable part get a record in
