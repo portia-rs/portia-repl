@@ -12,3 +12,5 @@ publish = false
 description = "Experiments backing the decision records in docs/decisions/"
 
 [dependencies]
+# For 0003, which builds graphs but needs nothing of the REPL's.
+portia = "0.0.1"
