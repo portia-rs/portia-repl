@@ -1,11 +1,12 @@
 # 0002 -- The REPL's state lives in the graph
 
 <details>
-<summary><strong>Status:</strong> Drafted 2026-12-01</summary>
+<summary><strong>Status:</strong> Accepted 2026-12-10</summary>
 
 | Date | Transition |
 | --- | --- |
 | 2026-12-01 | Drafted |
+| 2026-12-10 | Accepted |
 
 </details>
 
