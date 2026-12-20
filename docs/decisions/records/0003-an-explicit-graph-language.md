@@ -135,8 +135,9 @@ value function and `x` is a cell. It's written `(def y (lift [x] (add x 1)))`.
 
 **Inputs are streams, with their type written out.** `(input x Int)`. A stream
 has no current value, so there's no literal to give the type. A cell comes from
-`hold`: `(def c (hold x 0))`. `(set x 5)` sends an event. `(watch s)` on a
-stream prints only when it fires, with nothing to print now.
+`hold`: `(def c (hold x 0))`. `(send x 5)` sends an event; it was `set`, which
+no longer says what it does, since nothing is set. `(watch s)` on a stream
+prints only when it fires, with nothing to print now.
 
 **Lambdas are syntax in a combinator's function slot**, not values:
 `(map s (fn [x] (mul x 2)))`. Function types never enter `Type`, so the type
@@ -161,14 +162,14 @@ initial-value slot.** A redefinition of a `hold` or an `accumulate` chooses:
 ```text
 (def c (hold s (sample c)))   ; keep its state
 (def c (hold s (default c)))  ; reset to where it started
-(def c (hold s 0))            ; start over from 0
+(def c (hold s 0))            ; redefine with any desired initial value
 ```
 
-`default` means the slot, not "the first value c ever had". Once a slot can be
-edited, those drift apart. A `hold` built from `(sample d)` holds d's value at
-that moment, not a link to d, and `default` returns that value.
-`(default c)` where c has no initial-value slot, such as a `lift`, is a type
-error.
+`default` means the initial-value slot, not "the first value c ever had". Once
+a slot can be edited, those drift apart. A `hold` built from `(sample d)`
+holds d's value at that moment, not a link to d, and `default` returns that
+value. `(default c)` where c has no initial-value slot, such as a `lift`, is
+a type error.
 
 **`sample` is a read, not an edge.** `(def c (hold s (sample c)))` names c in
 its own redefinition, and the cycle check lets it through.
