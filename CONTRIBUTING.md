@@ -31,10 +31,24 @@ set in `[workspace.lints]` in `Cargo.toml`, so the commands above pick them up
 with no flags of their own. The one exception is `src/ty.rs`, which turns on
 `clippy::wildcard_enum_match_arm` for itself alone. A match on its parallel
 enums names every arm, so adding a type fails to compile wherever it's needed,
-while a `_` arm elsewhere, on a `Form` say, still means "anything else". `unsafe_code` is forbidden, so no `allow` can turn
-it back on. The doc build is what checks links between items, like
-``[`Env`]``, private ones included: clippy doesn't. `--workspace` takes in the
-experiments sub-project, which is held to the same checks as everything else.
+while a `_` arm elsewhere, on a `Form` say, still means "anything else".
+
+`unsafe_code` is forbidden, so no `allow` can turn it back on. The doc build is
+what checks links between items, like ``[`Env`]``, private ones included:
+clippy doesn't. `--workspace` takes in the experiments sub-project, which is
+held to the same checks as everything else.
+
+The tests also pass on the oldest Rust the crate claims, against the committed
+lockfile, with `RUST_VERSION` standing for `rust-version` in `Cargo.toml`:
+
+```shell
+cargo +RUST_VERSION test --workspace --locked
+```
+
+CI reads the version from `Cargo.toml`, so raising `rust-version` is the whole
+change, and it's a decision about who can build the crate rather than
+something done to fix a build. Clippy reads `rust-version` too, and won't
+suggest an API newer than it.
 CI runs them on every push to `main` and every pull request, in
 [`.github/workflows/checks.yml`](.github/workflows/checks.yml), on the Rust
 version pinned there. A newer toolchain can lint differently, so when your
