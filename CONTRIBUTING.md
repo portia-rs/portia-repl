@@ -26,11 +26,11 @@ cargo test --workspace
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items
 ```
 
-A warning fails a check like an error does. The lints beyond the defaults,
-documentation lints for now, are set in `[workspace.lints]` in `Cargo.toml`,
-so the commands above pick them up with no flags of their own. The doc build
-is what checks links between items, like ``[`Env`]``, private ones included:
-clippy doesn't. `--workspace` takes in the
+A warning fails a check like an error does. The lints beyond the defaults are
+set in `[workspace.lints]` in `Cargo.toml`, so the commands above pick them up
+with no flags of their own. `unsafe_code` is forbidden, so no `allow` can turn
+it back on. The doc build is what checks links between items, like
+``[`Env`]``, private ones included: clippy doesn't. `--workspace` takes in the
 experiments sub-project, which is held to the same checks as everything else.
 CI runs them on every push to `main` and every pull request, in
 [`.github/workflows/checks.yml`](.github/workflows/checks.yml), on the Rust
