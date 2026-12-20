@@ -1,0 +1,55 @@
+# The gates CONTRIBUTING.md#checks owns. The commands here restate
+# it, so change that first.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Build scripts and proc macros run in these jobs, so they get a token
+# that can only read.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # The toolchain rust-toolchain.toml names, as a local run uses.
+      - name: Install the toolchain
+        run: rustup toolchain install
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace
+      - name: Docs
+        run: cargo doc --workspace --no-deps --document-private-items
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  # The tests on the oldest Rust the crate claims. The version is read from
+  # rust-version in Cargo.toml, which owns it.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install the toolchain rust-version names
+        run: |
+          msrv=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          test -n "$msrv"
+          rustup toolchain install "$msrv" --profile minimal
+          echo "MSRV=$msrv" >> "$GITHUB_ENV"
+      # +, since rust-toolchain.toml outranks a default.
+      - name: Test
+        run: cargo +"$MSRV" test --workspace --locked

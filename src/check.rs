@@ -89,29 +89,30 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Type
     if let Some(f) = candidates.iter().find(|f| f.params == types) {
         return Ok((f.result, Def::Apply(f.wire, checked)));
     }
-    Err(match candidates.as_slice() {
-        [f] => {
-            let i = (0..types.len())
-                .find(|&i| f.params[i] != types[i])
-                .expect("an argument of another type");
-            format!(
-                "{function} takes {} as argument {}, and {} is {}",
-                f.params[i],
-                i + 1,
-                args[i],
-                types[i]
-            )
-        }
-        _ => {
-            let takes: Vec<String> = candidates.iter().map(|f| signature(f.params)).collect();
-            let args: Vec<String> = args.iter().map(Form::to_string).collect();
-            format!(
-                "{function} takes {}, and {} is {}",
-                takes.join(" or "),
-                args.join(" "),
-                signature(&types)
-            )
-        }
+    Err(if let [f] = candidates.as_slice() {
+        #[expect(
+            clippy::expect_used,
+            reason = "arity_of checked the count, and the one signature didn't match, so an argument differs"
+        )]
+        let i = (0..types.len())
+            .find(|&i| f.params[i] != types[i])
+            .expect("an argument of another type");
+        format!(
+            "{function} takes {} as argument {}, and {} is {}",
+            f.params[i],
+            i + 1,
+            args[i],
+            types[i]
+        )
+    } else {
+        let takes: Vec<String> = candidates.iter().map(|f| signature(f.params)).collect();
+        let args: Vec<String> = args.iter().map(Form::to_string).collect();
+        format!(
+            "{function} takes {}, and {} is {}",
+            takes.join(" or "),
+            args.join(" "),
+            signature(&types)
+        )
     })
 }
 
@@ -153,6 +154,10 @@ fn reaches(
             return true;
         }
         if seen.insert(next.clone()) {
+            #[expect(
+                clippy::expect_used,
+                reason = "a binding's uses were bindings when it was checked, and nothing drops one from Env yet"
+            )]
             let uses = &env
                 .binding(next)
                 .expect("a binding uses only bindings")

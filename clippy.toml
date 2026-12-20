@@ -1,0 +1,8 @@
+# FizzBuzz is the game's name in prose, not code. ".." keeps clippy's
+# defaults alongside it.
+doc-valid-idents = ["FizzBuzz", ".."]
+# Panics in src/ state their reason; tests are exempt, since a test that
+# panics is a test that fails. CONTRIBUTING.md#panics-state-their-reason.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

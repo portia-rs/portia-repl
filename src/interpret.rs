@@ -67,7 +67,7 @@ fn input(env: &Env, name: &Form, literal: &Form) -> Checked<Step> {
 fn tick(env: &Env, name: &Form, period: &Form) -> Checked<Step> {
     let name = fresh(env, name)?.to_string();
     let period = match period {
-        Form::Literal(Literal::Int(ms)) if *ms > 0 => Duration::from_millis(*ms as u64),
+        Form::Literal(Literal::Int(ms)) if *ms > 0 => Duration::from_millis(ms.cast_unsigned()),
         _ => return Err(format!("{period} is not a period in milliseconds")),
     };
     let shown = format!("(tick {})", period.as_millis());

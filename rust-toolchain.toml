@@ -1,0 +1,7 @@
+# The toolchain the gates run on, locally and in CI, so a newer clippy's
+# lints can't fail a commit that didn't change. Raising it is a commit of its
+# own. CONTRIBUTING.md#checks.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

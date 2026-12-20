@@ -1,10 +1,14 @@
 //! The REPL's parallel enums: [`Type`], the data-free tag the REPL reasons
 //! with, and [`Node`], the concrete Portia cell it wires. Every `match` on
-//! them is a place a new type has to be added; the findings note counts
-//! them.
+//! them is a place a new type has to be added.
 //!
 //! [`Literal`] is one more enum with the same arms. It exists because a
 //! literal in a command is typed too, and can't be erased.
+//!
+//! So a match here names every arm, and the lint below holds this module to
+//! it: a new type is then a compile error at every match that needs it.
+
+#![warn(clippy::wildcard_enum_match_arm)]
 
 use core::fmt;
 
@@ -44,6 +48,7 @@ pub enum Node {
 
 impl Node {
     /// The cell's type.
+    #[must_use]
     pub fn ty(self) -> Type {
         match self {
             Node::IntCell(_) => Type::Int,
@@ -55,30 +60,37 @@ impl Node {
     /// The `Int` cell. The REPL checked the argument's [`Type`] before it
     /// sent the command, so any other arm is a bug in the checks; it panics
     /// in graph code, which poisons the runtime.
+    #[must_use]
     pub fn int(self) -> Cell<i64> {
         match self {
             Node::IntCell(cell) => cell,
-            other => mismatch(Type::Int, other),
+            other @ (Node::BoolCell(_) | Node::StrCell(_)) => mismatch(Type::Int, other),
         }
     }
 
     /// The `Bool` cell, as [`int`](Node::int).
+    #[must_use]
     pub fn bool(self) -> Cell<bool> {
         match self {
             Node::BoolCell(cell) => cell,
-            other => mismatch(Type::Bool, other),
+            other @ (Node::IntCell(_) | Node::StrCell(_)) => mismatch(Type::Bool, other),
         }
     }
 
     /// The `Str` cell, as [`int`](Node::int).
+    #[must_use]
     pub fn str(self) -> Cell<String> {
         match self {
             Node::StrCell(cell) => cell,
-            other => mismatch(Type::Str, other),
+            other @ (Node::IntCell(_) | Node::BoolCell(_)) => mismatch(Type::Str, other),
         }
     }
 }
 
+#[expect(
+    clippy::unreachable,
+    reason = "the checks typed every argument before its command reached the graph"
+)]
 fn mismatch(wanted: Type, got: Node) -> ! {
     unreachable!("portia-repl: the checks passed a {got:?} where a {wanted} belongs")
 }
@@ -96,6 +108,7 @@ pub enum Literal {
 
 impl Literal {
     /// The literal's type.
+    #[must_use]
     pub fn ty(&self) -> Type {
         match self {
             Literal::Int(_) => Type::Int,
@@ -123,7 +136,7 @@ impl Literal {
                 values
                     .filter_map(|value| match value {
                         Literal::Int(n) => Some(n),
-                        _ => None,
+                        Literal::Bool(_) | Literal::Str(_) => None,
                     })
                     .hold(b, n),
             ),
@@ -131,7 +144,7 @@ impl Literal {
                 values
                     .filter_map(|value| match value {
                         Literal::Bool(p) => Some(p),
-                        _ => None,
+                        Literal::Int(_) | Literal::Str(_) => None,
                     })
                     .hold(b, p),
             ),
@@ -139,7 +152,7 @@ impl Literal {
                 values
                     .filter_map(|value| match value {
                         Literal::Str(text) => Some(text),
-                        _ => None,
+                        Literal::Int(_) | Literal::Bool(_) => None,
                     })
                     .hold(b, text),
             ),

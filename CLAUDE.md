@@ -3,6 +3,84 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with
 code in this repository.
 
+## The project
+
+A typed binding REPL over one running [Portia](https://github.com/portia-rs/portia)
+graph, built on the published `portia = "0.0.1"`. [`README.md`](README.md) says
+what it is; the `//!` doc on `src/lib.rs` owns the command language.
+
+### Commands
+
+```shell
+cargo test --workspace                 # gate; everything, experiments included
+cargo test --test rebinding            # one file in tests/
+cargo test --test rebinding <name>     # one test
+cargo fmt --check                      # gate
+cargo clippy --workspace --all-targets -- -D warnings   # gate
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items   # gate
+cargo +RUST_VERSION test --workspace --locked   # gate; rust-version in Cargo.toml
+cargo run                              # interactive; (help) lists the commands
+cargo run < fizzbuzz.portia            # the FizzBuzz demo, piped
+```
+
+The gates are owned by
+[`CONTRIBUTING.md`](CONTRIBUTING.md#checks). They build on the host, on the
+toolchain `rust-toolchain.toml` pins.
+
+### How a line moves
+
+All of the REPL's state lives in the graph.
+[Record 0002](docs/decisions/records/0002-the-repl-s-state-lives-in-the-graph.md)
+argues why, and each module's `//!` doc owns its part of the detail. This is the
+map:
+
+1. The driver (`main.rs`) hands a line to `Repl::run`, which sends it to the
+   graph's one `Input<String>`.
+2. In a snapshot of `Env` (`env.rs`), `interpret` reads the line (`read.rs`)
+   and checks it (`check.rs`). Each check is a free function of `&Env`. The
+   result is a `Command` or an `Effect`, never both.
+3. Commands go onto one shared stream. Minted keys (`route.rs`) dispatch each
+   one to the root construct, or to the binding it sets or redefines
+   (`graph.rs`).
+4. What the construct built folds back into `Env` through `accumulate_mut`, in
+   a `state_loop`.
+5. Effects come out on one stream, and `Repl::perform` (`repl.rs`) does them:
+   it prints, starts timers (`clock.rs`), and adds and removes watch listeners.
+
+The functions `def` can call are in `registry.rs`. The types are the parallel
+enums in `ty.rs`.
+
+### Invariants
+
+Each one spans files and has an owner. Read the owner before you change what
+it covers.
+
+- **Closures only build.** State goes in a cell, never in a construct's
+  captured variables. Owner: 0002, Decision.
+- **`Repl` never reads `Env`.** It holds only the graph, the clock, the watch
+  listeners and the output. Owner: 0002, `repl.rs`.
+- **Registry functions are total.** A panic in a cell's function poisons the
+  runtime. Owner: `registry.rs`.
+- **A line gives a `Command` or an `Effect`, never both.** The effects a
+  command's construct emits join the line's on one stream through an
+  `or_else`, which would drop one of two firing in the same instant. Owner:
+  `split` in `interpret.rs`.
+- **A match on the parallel enums names every arm**, so a new type is a
+  compile error wherever it's needed. `ty.rs` lints itself for this; elsewhere
+  it's on you. Owner: `ty.rs`.
+- **Every panic in `src/` states its reason** in an
+  `#[expect(clippy::…, reason = "…")]` naming the invariant it relies on. Tests
+  are exempt. Owner: `CONTRIBUTING.md#panics-state-their-reason`.
+- **`route.rs` stands in for Portia's router**
+  ([portia#20](https://github.com/portia-rs/portia/issues/20)). The REPL
+  reaches it only through `Router::new` and `select_fresh`, so it can be
+  swapped out. Owner: `route.rs`.
+- **Tests drive the REPL through `Repl` alone**, as transcripts in
+  `tests/common`. `ManualClock` fires ticks, and shuffle seeds show that output
+  doesn't depend on evaluation order. Owner: 0002, Consequences.
+- **Many tests assert exact live-node counts.** A change to how many nodes a
+  binding takes breaks them by design. Owner: 0002, Consequences.
+
 ## Conventions
 
 ### Conventions have an owner

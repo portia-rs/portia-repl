@@ -5,6 +5,8 @@
 //! Every command's name, and every help topic, is reserved: no binding or
 //! defgraph can take one, so `(help name)` always means one thing.
 
+use std::fmt::Write;
+
 use crate::read::Form;
 use crate::registry::{self, Function};
 
@@ -271,7 +273,7 @@ fn fns(env: &Env) -> Vec<String> {
 fn detail(env: &Env, name: &str) -> Option<Vec<String>> {
     if let Some(command) = COMMANDS.iter().find(|command| command.name == name) {
         let mut lines = vec![command.usage.to_string(), String::new()];
-        lines.extend(command.detail.iter().map(|line| line.to_string()));
+        lines.extend(command.detail.iter().map(ToString::to_string));
         return Some(lines);
     }
     let mut functions = registry::named(name).peekable();
@@ -280,7 +282,7 @@ fn detail(env: &Env, name: &str) -> Option<Vec<String>> {
         let detail = first.doc.detail;
         lines.extend(functions.map(|f| format!("    {}", typed(f))));
         lines.push(String::new());
-        lines.extend(detail.iter().map(|line| line.to_string()));
+        lines.extend(detail.iter().map(ToString::to_string));
         return Some(lines);
     }
     let graph = env.graphdef(name)?;
@@ -323,7 +325,8 @@ fn table<R: IntoIterator<Item = String>>(rows: impl IntoIterator<Item = R>) -> V
             let mut line = String::new();
             for (i, cell) in row.iter().enumerate() {
                 match widths.get(i) {
-                    Some(width) => line.push_str(&format!("{cell:<width$}{GAP}")),
+                    // Writing to a `String` can't fail.
+                    Some(width) => drop(write!(line, "{cell:<width$}{GAP}")),
                     None => line.push_str(cell),
                 }
             }

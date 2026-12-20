@@ -28,6 +28,7 @@ pub struct Repl {
 
 impl Repl {
     /// A REPL with an empty graph, whose ticks run on the wall clock.
+    #[must_use]
     pub fn new() -> Repl {
         Repl::with_clock(WallClock)
     }
@@ -108,6 +109,10 @@ impl Repl {
                 self.watching.insert(name, listener);
             }
             Effect::Unwatch(name) => {
+                #[expect(
+                    clippy::unreachable,
+                    reason = "the checks unwatch only a name Env records as watched, and each has a listener"
+                )]
                 let Some(listener) = self.watching.remove(&name) else {
                     unreachable!("portia-repl: the checks unwatch only a watch")
                 };

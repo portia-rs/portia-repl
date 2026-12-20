@@ -110,8 +110,9 @@ pub struct Graphdef {
 impl Graphdef {
     /// A call with its parameters for arguments, as `(g a b)`.
     pub fn usage(&self) -> String {
-        let params: String = self.params.iter().map(|p| format!(" {p}")).collect();
-        format!("({}{params})", self.name)
+        let mut call = vec![self.name.as_str()];
+        call.extend(self.params.iter().map(String::as_str));
+        format!("({})", call.join(" "))
     }
 }
 

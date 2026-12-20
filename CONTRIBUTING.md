@@ -14,6 +14,63 @@ what someone does -- has to reach this file. `CLAUDE.md` briefs agents, and may
 say the same thing in a different register, but a rule that appears only there
 is a rule the people doing the work never saw.
 
+## Checks
+
+Every commit passes formatting, lint, the tests and a doc build, run from the
+repository root:
+
+```shell
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items
+```
+
+A warning fails a check like an error does. The lints beyond the defaults are
+set in `[workspace.lints]` in `Cargo.toml`, so the commands above pick them up
+with no flags of their own. The one exception is `src/ty.rs`, which turns on
+`clippy::wildcard_enum_match_arm` for itself alone. A match on its parallel
+enums names every arm, so adding a type fails to compile wherever it's needed,
+while a `_` arm elsewhere, on a `Form` say, still means "anything else".
+
+`unsafe_code` is forbidden, so no `allow` can turn it back on. The doc build is
+what checks links between items, like ``[`Env`]``, private ones included:
+clippy doesn't. `--workspace` takes in the experiments sub-project, which is
+held to the same checks as everything else.
+
+The tests also pass on the oldest Rust the crate claims, against the committed
+lockfile, with `RUST_VERSION` standing for `rust-version` in `Cargo.toml`:
+
+```shell
+cargo +RUST_VERSION test --workspace --locked
+```
+
+CI reads the version from `Cargo.toml`, so raising `rust-version` is the whole
+change, and it's a decision about who can build the crate rather than
+something done to fix a build. Clippy reads `rust-version` too, and won't
+suggest an API newer than it.
+The gates run on the toolchain [`rust-toolchain.toml`](rust-toolchain.toml)
+pins, which rustup picks up for any `cargo` run in the repository, so a local
+run and CI agree. Another version's clippy lints differently, and would fail
+code nobody touched. Raising the pin is a commit of its own, with whatever the
+new version asks for fixed in it. CI runs the gates on every push to `main` and
+every pull request, in
+[`.github/workflows/checks.yml`](.github/workflows/checks.yml).
+
+## Panics state their reason
+
+Every panic in `src/` says why it can't happen, or why panicking is right
+there, in a reason a reviewer can check. `unwrap()` fails the lint gate, and
+each `expect`, `unreachable!` and `panic!` sits under an
+`#[expect(clippy::…, reason = "…")]` that names the invariant it relies on. A
+review reads those reasons to find what a change might have broken. They
+matter most in graph code, where a panic in a cell's function or a construct
+poisons the runtime.
+
+Tests are exempt, since a test that panics is a test that fails;
+[`clippy.toml`](clippy.toml) says so. Every `#[allow]` and `#[expect]` carries a
+reason too, whatever it silences.
+
 ## Architecture decision records
 
 Decisions whose *reasoning* is the valuable part get a record in

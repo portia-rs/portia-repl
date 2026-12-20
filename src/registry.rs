@@ -47,6 +47,7 @@ pub fn named(name: &str) -> impl Iterator<Item = &'static Function> {
 
 /// Every function, in the order `help` lists them; the signatures of one
 /// name are next to each other.
+#[must_use]
 pub fn all() -> &'static [Function] {
     FUNCTIONS
 }
@@ -280,14 +281,14 @@ const FUNCTIONS: &[Function] = &[
         doc: &STR,
         params: &[Int],
         result: Str,
-        wire: |b, a| Node::StrCell(a[0].int().map_cell(b, |n| n.to_string())),
+        wire: |b, a| Node::StrCell(a[0].int().map_cell(b, ToString::to_string)),
     },
     Function {
         name: "cat",
         doc: &CAT,
         params: &[Str, Str],
         result: Str,
-        wire: |b, a| Node::StrCell((a[0].str(), a[1].str()).lift(b, |p, s| p.to_string() + s)),
+        wire: |b, a| Node::StrCell((a[0].str(), a[1].str()).lift(b, |p, s| p.clone() + s)),
     },
 ];
 

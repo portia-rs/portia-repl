@@ -1,6 +1,6 @@
 [package]
 name = "portia-repl"
-description = "A typed binding REPL over one running portia graph: a probe of live rewiring through construct."
+description = "A typed binding REPL over one running portia graph: first steps towards a live-editable programming image."
 version = "0.0.1"
 authors = ["Zefira Shannon"]
 edition = "2024"
@@ -10,6 +10,45 @@ publish = false
 
 [workspace]
 members = ["docs/decisions/experiments"]
+
+# The lints beyond the defaults that the gates hold every crate to, which
+# CONTRIBUTING.md#checks owns. rustc's and clippy's run under
+# `cargo clippy`, rustdoc's only under `cargo doc`. src/ty.rs turns on
+# wildcard_enum_match_arm for itself.
+[workspace.lints.rust]
+missing_docs = "warn"
+redundant_lifetimes = "warn"
+single_use_lifetimes = "warn"
+trivial_casts = "warn"
+unsafe_code = "forbid"
+unused_lifetimes = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+unreachable = "warn"
+unwrap_used = "warn"
+doc_broken_link = "warn"
+doc_comment_double_space_linebreaks = "warn"
+doc_link_code = "warn"
+doc_link_with_quotes = "warn"
+doc_markdown = "warn"
+doc_paragraphs_missing_punctuation = "warn"
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+too_long_first_doc_paragraph = "warn"
+
+[workspace.lints.rustdoc]
+unescaped_backticks = "warn"
+
+[lints]
+workspace = true
 
 [dependencies]
 portia = { version = "0.0.1", features = ["derive"] }

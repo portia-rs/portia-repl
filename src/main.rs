@@ -43,6 +43,10 @@ fn main() {
     repl.set_waker(Waker::from(Arc::new(Wakeup(events.clone()))));
     let mut printer = None;
     if io::stdin().is_terminal() {
+        #[expect(
+            clippy::expect_used,
+            reason = "the driver, outside the graph: on a terminal with no editor there's no REPL to run"
+        )]
         let mut editor = DefaultEditor::new().expect("an editor over stdin");
         // An unsupported terminal has no printer; then we print plainly.
         printer = editor.create_external_printer().ok();
@@ -56,7 +60,7 @@ fn main() {
                         }
                     }
                     // Ctrl-C drops the line being typed, not the running graph.
-                    Err(ReadlineError::Interrupted) => continue,
+                    Err(ReadlineError::Interrupted) => {}
                     Err(_) => break,
                 }
             }
@@ -76,15 +80,19 @@ fn main() {
         });
     }
     for event in inbox {
-        let printed = match event {
+        let lines = match event {
             Event::Line(line) => repl.run(&line),
             Event::Wake => repl.pump(),
             Event::End => break,
         };
-        for line in printed {
+        for line in lines {
             match &mut printer {
                 // Between two readlines the printer writes the line as is,
                 // and the next prompt clears a line with no newline.
+                #[expect(
+                    clippy::expect_used,
+                    reason = "the driver, outside the graph: a line it can't print it can't show any other way"
+                )]
                 Some(printer) => printer
                     .print(format!("{line}\n"))
                     .expect("printing above the prompt"),

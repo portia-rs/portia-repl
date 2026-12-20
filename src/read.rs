@@ -52,6 +52,12 @@ fn sequence(f: &mut fmt::Formatter<'_>, open: char, forms: &[Form], close: char)
 
 /// Reads a line holding at most one form: `None` if it holds only
 /// whitespace and comments.
+///
+/// # Errors
+///
+/// A message saying what is wrong with the line: a bracket that closes
+/// nothing, is never closed or is closed by the wrong kind, a string with
+/// no closing quote, or a second form after the first.
 pub fn read(line: &str) -> Result<Option<Form>, String> {
     let mut tokens = Tokens::new(line);
     let Some(first) = tokens.next()? else {
@@ -143,7 +149,7 @@ impl<'a> Tokens<'a> {
                 let Some(end) = self.rest[1..].find('"') else {
                     return Err("a string is not closed".to_string());
                 };
-                let text = self.rest[1..1 + end].to_string();
+                let text = self.rest[1..=end].to_string();
                 self.rest = &self.rest[end + 2..];
                 Token::Str(text)
             }

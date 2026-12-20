@@ -323,6 +323,10 @@ fn bind<A: 'static>(
     cell: fn(Node) -> Cell<A>,
 ) -> Cell<A> {
     let definitions = redefinitions.construct(b, move |b, command| {
+        #[expect(
+            clippy::unreachable,
+            reason = "the router hands a defined binding only commands with its key, and only Redefine carries one"
+        )]
         let Command::Redefine { def, .. } = &*command else {
             unreachable!("portia-repl: the checks sent {command:?} to a defined binding")
         };
