@@ -14,6 +14,21 @@ what someone does -- has to reach this file. `CLAUDE.md` briefs agents, and may
 say the same thing in a different register, but a rule that appears only there
 is a rule the people doing the work never saw.
 
+## Checks
+
+Every commit passes formatting, lint and the tests, run from the repository
+root:
+
+```shell
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+A clippy warning fails the check like an error does. `--workspace` takes in the
+experiments sub-project, which is held to the same checks as everything else.
+Until CI runs these, running them before pushing is on whoever commits.
+
 ## Architecture decision records
 
 Decisions whose *reasoning* is the valuable part get a record in
