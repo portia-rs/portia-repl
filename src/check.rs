@@ -90,6 +90,10 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Type
         return Ok((f.result, Def::Apply(f.wire, checked)));
     }
     Err(if let [f] = candidates.as_slice() {
+        #[expect(
+            clippy::expect_used,
+            reason = "arity_of checked the count, and the one signature didn't match, so an argument differs"
+        )]
         let i = (0..types.len())
             .find(|&i| f.params[i] != types[i])
             .expect("an argument of another type");
@@ -150,6 +154,10 @@ fn reaches(
             return true;
         }
         if seen.insert(next.clone()) {
+            #[expect(
+                clippy::expect_used,
+                reason = "a binding's uses were bindings when it was checked, and nothing drops one from Env yet"
+            )]
             let uses = &env
                 .binding(next)
                 .expect("a binding uses only bindings")

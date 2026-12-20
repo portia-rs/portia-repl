@@ -38,6 +38,20 @@ version pinned there. A newer toolchain can lint differently, so when your
 local run and CI disagree, compare versions first. Raising the pin is a commit
 of its own, with whatever the new version asks for fixed in it.
 
+## Panics state their reason
+
+Every panic in `src/` says why it can't happen, or why panicking is right
+there, in a reason a reviewer can check. `unwrap()` fails the lint gate, and
+each `expect`, `unreachable!` and `panic!` sits under an
+`#[expect(clippy::…, reason = "…")]` that names the invariant it relies on. A
+review reads those reasons to find what a change might have broken. They
+matter most in graph code, where a panic in a cell's function or a construct
+poisons the runtime.
+
+Tests are exempt, since a test that panics is a test that fails;
+[`clippy.toml`](clippy.toml) says so. Every `#[allow]` and `#[expect]` carries a
+reason too, whatever it silences.
+
 ## Architecture decision records
 
 Decisions whose *reasoning* is the valuable part get a record in

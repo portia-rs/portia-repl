@@ -1,6 +1,6 @@
 //! The scripted-input harness the completion tests share.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test file uses only some of the helpers")]
 
 use std::cell::RefCell;
 use std::rc::Rc;

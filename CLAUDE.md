@@ -59,6 +59,9 @@ it covers.
   listeners and the output. Owner: 0002, `repl.rs`.
 - **Registry functions are total.** A panic in a cell's function poisons the
   runtime. Owner: `registry.rs`.
+- **Every panic in `src/` states its reason** in an
+  `#[expect(clippy::…, reason = "…")]` naming the invariant it relies on. Tests
+  are exempt. Owner: `CONTRIBUTING.md#panics-state-their-reason`.
 - **`route.rs` stands in for Portia's router**
   ([portia#20](https://github.com/portia-rs/portia/issues/20)). The REPL
   reaches it only through `Router::new` and `select_fresh`, so it can be

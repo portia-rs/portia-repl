@@ -82,6 +82,10 @@ impl Node {
     }
 }
 
+#[expect(
+    clippy::unreachable,
+    reason = "the checks typed every argument before its command reached the graph"
+)]
 fn mismatch(wanted: Type, got: Node) -> ! {
     unreachable!("portia-repl: the checks passed a {got:?} where a {wanted} belongs")
 }

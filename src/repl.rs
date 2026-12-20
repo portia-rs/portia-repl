@@ -109,6 +109,10 @@ impl Repl {
                 self.watching.insert(name, listener);
             }
             Effect::Unwatch(name) => {
+                #[expect(
+                    clippy::unreachable,
+                    reason = "the checks unwatch only a name Env records as watched, and each has a listener"
+                )]
                 let Some(listener) = self.watching.remove(&name) else {
                     unreachable!("portia-repl: the checks unwatch only a watch")
                 };
