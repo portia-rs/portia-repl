@@ -45,28 +45,52 @@ nothing to reset it to.
 later.** The representation of a node -- what's a cell, what's typed in Rust,
 what's switched -- is the one part that every later command builds on.
 
-The draft record on
-[`claude/youthful-davinci-8apyc6`](https://github.com/portia-rs/portia-repl/tree/claude/youthful-davinci-8apyc6)
-measured what a node costs against what it runs. At ten additions, one node
-walking an expression tree was three times as fast as a node per addition.
-An explicit `lift` or `map` whose body is a value expression is that one
-node. The value language here is the first slice of the language that record
-is about, not a stopgap.
+The experiment
+[`0003-an-explicit-graph-language`](../experiments/src/bin/0003-an-explicit-graph-language/main.rs)
+has two parts, and each is quoted below. From the repository root, both run
+with
+`cargo run --release -p adr-research --bin 0003-an-explicit-graph-language`,
+and `-- node-cost` or `-- rebuild` after it runs one. Both were run
+2026-12-20 against `portia 0.0.1`, with rustc 1.100.1 (20ddd0171 2026-11-25),
+on an AMD Ryzen 9 5950X.
+
+**Most of the time is in the nodes, not in what they run.**
+[`node_cost`](../experiments/src/bin/0003-an-explicit-graph-language/node_cost.rs)
+adds 1 to an input n times, built four ways, and times a send: a node per
+addition, the way the REPL builds a definition today; one node that walks an
+expression tree of the additions; one node running the tree compiled to nested
+closures; and one node adding n in a single step, which is as fast as compiled
+code could make the node. Each row is the median of five runs of 200,000 sends,
+and the run asserts that every build did the same work.
+
+```text
+input and listener only      57 ns/send
+
+                              n=1     n=10    n=100
+n nodes                     82 ns   341 ns  3512 ns
+1 node, tree-walk           84 ns    93 ns   264 ns
+1 node, closures            86 ns   118 ns   742 ns
+1 node, native              89 ns    89 ns    89 ns
+```
+
+A node costs about 35 ns, and an addition walked in a tree about 2 ns. At
+n=10, one node for the ten additions is 3.7 times as fast as ten nodes, and at
+n=100, 13 times. Compiling the tree to closures was slower than walking it.
+An explicit `lift` or `map` whose body is a value expression is the
+tree-walking node, where today's implicit lift is the node per function. The
+value language here is the first slice of the language the earlier draft of a
+node language argued for, not a stopgap.
 
 **Rebuilding a binding with `sample` matches a switch per slot when the edit is
 alone in its transaction.**
-[`0003-an-explicit-graph-language`](../experiments/src/bin/0003-an-explicit-graph-language.rs)
+[`rebuild`](../experiments/src/bin/0003-an-explicit-graph-language/rebuild.rs)
 moves a named `hold`'s input from a stream `a` to a stream `b` two ways. The
 **slot switch** puts a `switch_stream` on the hold's input and sends `b` into
 it, and the hold is never rebuilt. That's a switch on every edge. The
 **rebuild** builds the binding the way the REPL builds every binding today, a
 `switch_cell` over a hold of cells, and the swap is a `construct` that builds a
 fresh hold over `b` starting from a `sample` of the old one. Each scenario is a
-list of instants, each instant one transaction. From the repository root it
-runs with
-`cargo run --release -p adr-research --bin 0003-an-explicit-graph-language`.
-Run 2026-12-20 against `portia 0.0.1`, with rustc 1.100.1 (20ddd0171
-2026-11-25):
+list of instants, each instant one transaction.
 
 ```text
 one send per instant: DIFFER
