@@ -1,6 +1,7 @@
-//! The function registry: each entry's signature over [`Type`] tags, which
-//! the REPL checks, and its wiring function, which runs in a `construct`
-//! closure and matches on [`Node`] arms to reach the concrete cells.
+//! The function registry: each entry's signature, which the REPL checks,
+//! and its function over [`Value`]s, which the graph lifts.
+//!
+//! A function trusts the checks for its arguments' types.
 //!
 //! No polymorphism: a signature names concrete types, and an operation over
 //! two types is two entries under one name, which `def` chooses between by
@@ -8,12 +9,11 @@
 //! cell's function poisons the runtime: arithmetic wraps, and `div 0` and
 //! `mod 0` are 0.
 
-use portia::{BuildContext, Lift};
+use crate::ty::{Type, Value};
 
-use crate::ty::{Node, Type};
-
-/// Builds a function's cell from its argument cells, inside a `construct`.
-pub type Wire = fn(&mut BuildContext, &[Node]) -> Node;
+/// A function of its arguments' values, which take the types its signature
+/// names, and no more than three of them.
+pub type Apply = fn(&[Value]) -> Value;
 
 /// A registry entry.
 pub struct Function {
@@ -23,8 +23,8 @@ pub struct Function {
     pub params: &'static [Type],
     /// The result type.
     pub result: Type,
-    /// Builds the result from the arguments.
-    pub wire: Wire,
+    /// The result, from the arguments.
+    pub apply: Apply,
     /// What `help` says of it; the signatures of one name share it.
     pub doc: &'static Doc,
 }
@@ -168,35 +168,30 @@ const FUNCTIONS: &[Function] = &[
         doc: &ADD,
         params: &[Int, Int],
         result: Int,
-        wire: |b, a| int2(b, a, |x, y| x.wrapping_add(*y)),
+        apply: |a| Value::Int(a[0].int().wrapping_add(a[1].int())),
     },
     Function {
         name: "sub",
         doc: &SUB,
         params: &[Int, Int],
         result: Int,
-        wire: |b, a| int2(b, a, |x, y| x.wrapping_sub(*y)),
+        apply: |a| Value::Int(a[0].int().wrapping_sub(a[1].int())),
     },
     Function {
         name: "mul",
         doc: &MUL,
         params: &[Int, Int],
         result: Int,
-        wire: |b, a| int2(b, a, |x, y| x.wrapping_mul(*y)),
+        apply: |a| Value::Int(a[0].int().wrapping_mul(a[1].int())),
     },
     Function {
         name: "div",
         doc: &DIV,
         params: &[Int, Int],
         result: Int,
-        wire: |b, a| {
-            int2(b, a, |x, y| {
-                if *y == 0 {
-                    0
-                } else {
-                    x.wrapping_div_euclid(*y)
-                }
-            })
+        apply: |a| {
+            let (x, y) = (a[0].int(), a[1].int());
+            Value::Int(if y == 0 { 0 } else { x.wrapping_div_euclid(y) })
         },
     },
     Function {
@@ -204,95 +199,93 @@ const FUNCTIONS: &[Function] = &[
         doc: &MOD,
         params: &[Int, Int],
         result: Int,
-        wire: |b, a| int2(b, a, |x, y| x.checked_rem_euclid(*y).unwrap_or(0)),
+        apply: |a| Value::Int(a[0].int().checked_rem_euclid(a[1].int()).unwrap_or(0)),
     },
     Function {
         name: "neg",
         doc: &NEG,
         params: &[Int],
         result: Int,
-        wire: |b, a| Node::IntCell(a[0].int().map_cell(b, |x| x.wrapping_neg())),
+        apply: |a| Value::Int(a[0].int().wrapping_neg()),
     },
     Function {
         name: "eq",
         doc: &EQ,
         params: &[Int, Int],
         result: Bool,
-        wire: |b, a| Node::BoolCell((a[0].int(), a[1].int()).lift(b, |x, y| x == y)),
+        apply: |a| Value::Bool(a[0] == a[1]),
     },
     Function {
         name: "eq",
         doc: &EQ,
         params: &[Str, Str],
         result: Bool,
-        wire: |b, a| Node::BoolCell((a[0].str(), a[1].str()).lift(b, |x, y| x == y)),
+        apply: |a| Value::Bool(a[0] == a[1]),
     },
     Function {
         name: "gt",
         doc: &GT,
         params: &[Int, Int],
         result: Bool,
-        wire: |b, a| Node::BoolCell((a[0].int(), a[1].int()).lift(b, |x, y| x > y)),
+        apply: |a| Value::Bool(a[0].int() > a[1].int()),
     },
     Function {
         name: "and",
         doc: &AND,
         params: &[Bool, Bool],
         result: Bool,
-        wire: |b, a| Node::BoolCell((a[0].bool(), a[1].bool()).lift(b, |p, q| *p && *q)),
+        apply: |a| Value::Bool(a[0].bool() && a[1].bool()),
     },
     Function {
         name: "or",
         doc: &OR,
         params: &[Bool, Bool],
         result: Bool,
-        wire: |b, a| Node::BoolCell((a[0].bool(), a[1].bool()).lift(b, |p, q| *p || *q)),
+        apply: |a| Value::Bool(a[0].bool() || a[1].bool()),
     },
     Function {
         name: "not",
         doc: &NOT,
         params: &[Bool],
         result: Bool,
-        wire: |b, a| Node::BoolCell(a[0].bool().map_cell(b, |p| !p)),
+        apply: |a| Value::Bool(!a[0].bool()),
     },
     Function {
         name: "if",
         doc: &IF,
         params: &[Bool, Int, Int],
         result: Int,
-        wire: |b, a| {
-            let (c, x, y) = (a[0].bool(), a[1].int(), a[2].int());
-            Node::IntCell((c, x, y).lift(b, |c, x, y| if *c { *x } else { *y }))
-        },
+        apply: choose,
     },
     Function {
         name: "if",
         doc: &IF,
         params: &[Bool, Str, Str],
         result: Str,
-        wire: |b, a| {
-            let (c, x, y) = (a[0].bool(), a[1].str(), a[2].str());
-            // A cell's value is read by reference, so the choice is a clone.
-            Node::StrCell((c, x, y).lift(b, |c, x, y| if *c { x.clone() } else { y.clone() }))
-        },
+        apply: choose,
     },
     Function {
         name: "str",
         doc: &STR,
         params: &[Int],
         result: Str,
-        wire: |b, a| Node::StrCell(a[0].int().map_cell(b, ToString::to_string)),
+        apply: |a| Value::Str(a[0].int().to_string()),
     },
     Function {
         name: "cat",
         doc: &CAT,
         params: &[Str, Str],
         result: Str,
-        wire: |b, a| Node::StrCell((a[0].str(), a[1].str()).lift(b, |p, s| p.clone() + s)),
+        apply: |a| Value::Str(format!("{}{}", a[0].str(), a[1].str())),
     },
 ];
 
-/// An `Int, Int -> Int` function: a lift of `f` over both cells.
-fn int2(b: &mut BuildContext, args: &[Node], f: fn(&i64, &i64) -> i64) -> Node {
-    Node::IntCell((args[0].int(), args[1].int()).lift(b, f))
+/// `if`, of either type: the arguments are read by reference, so the choice
+/// is a clone.
+fn choose(a: &[Value]) -> Value {
+    if a[0].bool() {
+        a[1].clone()
+    } else {
+        a[2].clone()
+    }
 }

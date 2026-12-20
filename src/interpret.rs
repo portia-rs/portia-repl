@@ -13,7 +13,7 @@ use crate::env::{Env, Graphdef, Kind};
 use crate::graph::{Command, Effect};
 use crate::read::{Form, read};
 use crate::registry;
-use crate::ty::Literal;
+use crate::ty::Value;
 
 mod commands;
 
@@ -67,7 +67,7 @@ fn input(env: &Env, name: &Form, literal: &Form) -> Checked<Step> {
 fn tick(env: &Env, name: &Form, period: &Form) -> Checked<Step> {
     let name = fresh(env, name)?.to_string();
     let period = match period {
-        Form::Literal(Literal::Int(ms)) if *ms > 0 => Duration::from_millis(ms.cast_unsigned()),
+        Form::Literal(Value::Int(ms)) if *ms > 0 => Duration::from_millis(ms.cast_unsigned()),
         _ => return Err(format!("{period} is not a period in milliseconds")),
     };
     let shown = format!("(tick {})", period.as_millis());
@@ -87,10 +87,11 @@ fn def(env: &Env, name: &Form, definition: &Form) -> Checked<Step> {
     };
     let Some(binding) = bound else {
         let name = fresh(env, name)?.to_string();
-        let (_, def) = check(env, definition, Scope::Top)?;
+        let (ty, def) = check(env, definition, Scope::Top)?;
         let uses = uses(definition);
         return Ok(Step::Send(Command::Define {
             name,
+            ty,
             def,
             shown,
             uses,

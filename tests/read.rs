@@ -1,18 +1,18 @@
 //! The reader: a line of text to one form, before any command is checked.
 
 use portia_repl::read::{Form, read};
-use portia_repl::ty::Literal;
+use portia_repl::ty::Value;
 
 fn symbol(s: &str) -> Form {
     Form::Symbol(s.to_string())
 }
 
 fn int(n: i64) -> Form {
-    Form::Literal(Literal::Int(n))
+    Form::Literal(Value::Int(n))
 }
 
 fn string(s: &str) -> Form {
-    Form::Literal(Literal::Str(s.to_string()))
+    Form::Literal(Value::Str(s.to_string()))
 }
 
 fn list(forms: &[Form]) -> Form {
@@ -32,8 +32,8 @@ fn one(line: &str) -> Form {
 #[test]
 fn atoms_read_as_literals_or_symbols() {
     assert_eq!(one("-3"), int(-3));
-    assert_eq!(one("true"), Form::Literal(Literal::Bool(true)));
-    assert_eq!(one("false"), Form::Literal(Literal::Bool(false)));
+    assert_eq!(one("true"), Form::Literal(Value::Bool(true)));
+    assert_eq!(one("false"), Form::Literal(Value::Bool(false)));
     assert_eq!(one("\"Fizz\""), string("Fizz"));
     assert_eq!(one("\"\""), string(""));
     assert_eq!(one("fizz_buzz"), symbol("fizz_buzz"));

@@ -25,13 +25,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use portia::{BuildContext, Builder, Cell, Input, Runtime, Source, Stream};
+use portia::{BuildContext, Builder, Input, Lift, Runtime, Source, Stream};
 
 use crate::env::{Binding, Change, Env, Graphdef, Kind};
 use crate::interpret::{line, split};
-use crate::registry::Wire;
+use crate::registry::Apply;
 use crate::route::{Key, Router};
-use crate::ty::{Literal, Node};
+use crate::ty::{Node, Type, Value};
 
 /// What a `def` asks the graph to build: a tree whose leaves are bindings,
 /// literals and parameters, and whose inner nodes are registry functions
@@ -40,7 +40,7 @@ use crate::ty::{Literal, Node};
 pub enum Def {
     /// A registry function applied to arguments, each a definition of its
     /// own.
-    Apply(Wire, Vec<Def>),
+    Apply(Apply, Vec<Def>),
     /// A `defgraph` called with arguments: each is built once, and the
     /// body's [`Param`](Def::Param)s share it.
     Call(Vec<Def>, Box<Def>),
@@ -49,7 +49,7 @@ pub enum Def {
     /// An existing binding.
     Binding(Node),
     /// A literal, to make a constant of.
-    Literal(Literal),
+    Literal(Value),
 }
 
 impl Def {
@@ -65,9 +65,9 @@ impl Def {
     /// [`build`](Def::build), inside a call whose arguments are `params`.
     fn build_with(&self, b: &mut BuildContext, params: &[Node]) -> Node {
         match self {
-            Def::Apply(wire, args) => {
+            Def::Apply(f, args) => {
                 let args = build_all(b, args, params);
-                wire(b, &args)
+                lift(b, *f, &args)
             }
             Def::Call(args, body) => {
                 let args = build_all(b, args, params);
@@ -75,7 +75,7 @@ impl Def {
             }
             Def::Param(i) => params[*i],
             Def::Binding(node) => *node,
-            Def::Literal(literal) => literal.clone().constant(b),
+            Def::Literal(value) => b.constant(value.clone()),
         }
     }
 }
@@ -84,13 +84,29 @@ fn build_all(b: &mut BuildContext, defs: &[Def], params: &[Node]) -> Vec<Node> {
     defs.iter().map(|def| def.build_with(b, params)).collect()
 }
 
+/// `f` over the cells of its arguments: one node, which reads them all.
+fn lift(b: &mut BuildContext, apply: Apply, args: &[Node]) -> Node {
+    match *args {
+        [one] => one.map_cell(b, move |v| apply(core::slice::from_ref(v))),
+        [one, two] => (one, two).lift(b, move |v, w| apply(&[v.clone(), w.clone()])),
+        [one, two, three] => {
+            (one, two, three).lift(b, move |v, w, u| apply(&[v.clone(), w.clone(), u.clone()]))
+        }
+        #[expect(
+            clippy::unreachable,
+            reason = "the checks gave every application its function's arity, and the registry's are 1 to 3"
+        )]
+        _ => unreachable!("portia-repl: a function of {} arguments", args.len()),
+    }
+}
+
 /// An event of the root construct, with what [`Env`] records of it.
 #[derive(Debug)]
 pub enum Command {
     /// An input cell starting at the literal.
     Input {
         name: String,
-        literal: Literal,
+        literal: Value,
         shown: String,
     },
     /// An `Int` input starting at 0, whose timer the REPL starts.
@@ -102,12 +118,13 @@ pub enum Command {
     /// A defined binding.
     Define {
         name: String,
+        ty: Type,
         def: Def,
         shown: String,
         uses: Vec<String>,
     },
     /// A value for the input whose key this is.
-    Set { key: Key, literal: Literal },
+    Set { key: Key, literal: Value },
     /// A new definition for the defined binding whose key this is.
     Redefine {
         name: String,
@@ -229,9 +246,9 @@ fn make(
     router: &Router<Command>,
     command: &Command,
 ) -> (Option<Change>, Option<Effect>) {
-    let binding = |name: &String, node: Node, kind, shown: &String, uses: Vec<String>| Binding {
+    let binding = |name: &String, ty, node, kind, shown: &String, uses| Binding {
         name: name.clone(),
-        ty: node.ty(),
+        ty,
         node,
         kind,
         shown: shown.clone(),
@@ -248,17 +265,19 @@ fn make(
                 Command::Set { literal, .. } => Some(literal.clone()),
                 _ => None,
             });
-            let node = literal.clone().hold(b, values);
-            Change::Bind(binding(name, node, Kind::Input(key), shown, Vec::new()))
+            let node = values.hold(b, literal.clone());
+            let ty = literal.ty();
+            Change::Bind(binding(name, ty, node, Kind::Input(key), shown, Vec::new()))
         }
         Command::Tick {
             name,
             shown,
             period,
         } => {
+            // The clock counts in `i64`, and the graph carries values.
             let (cell, input) = b.input_cell(0i64);
-            let node = Node::IntCell(cell);
-            let change = binding(name, node, Kind::Tick(input), shown, Vec::new());
+            let node = cell.map_cell(b, |&n| Value::Int(n));
+            let change = binding(name, Type::Int, node, Kind::Tick(input), shown, Vec::new());
             let timer = Effect::StartTimer {
                 period: *period,
                 input,
@@ -267,14 +286,22 @@ fn make(
         }
         Command::Define {
             name,
+            ty,
             def,
             shown,
             uses,
         } => {
             let first = def.build(b);
             let (key, redefinitions) = router.select_fresh(b);
-            let node = bind_node(b, first, redefinitions);
-            Change::Bind(binding(name, node, Kind::Defined(key), shown, uses.clone()))
+            let node = bind(b, first, redefinitions);
+            Change::Bind(binding(
+                name,
+                *ty,
+                node,
+                Kind::Defined(key),
+                shown,
+                uses.clone(),
+            ))
         }
         Command::Set { .. } => return (None, None),
         Command::Redefine {
@@ -300,28 +327,11 @@ fn make(
     (Some(change), None)
 }
 
-/// A rebindable binding over its first definition: [`bind`] for the cell
-/// type of the definition's arm.
-fn bind_node(b: &mut BuildContext, first: Node, redefinitions: Stream<Rc<Command>>) -> Node {
-    match first {
-        Node::IntCell(cell) => Node::IntCell(bind(b, cell, redefinitions, Node::int)),
-        Node::BoolCell(cell) => Node::BoolCell(bind(b, cell, redefinitions, Node::bool)),
-        Node::StrCell(cell) => Node::StrCell(bind(b, cell, redefinitions, Node::str)),
-    }
-}
-
 /// The cell of cells under a binding: its select of redefinitions, a
 /// construct that builds each, a hold of the current one, and the switch
-/// dependents name. Four nodes, besides the definition's own. `cell`
-/// recovers the concrete cell from a definition's [`Node`]: the hold is
-/// typed, so every definition the construct builds must be of the
-/// binding's type.
-fn bind<A: 'static>(
-    b: &mut BuildContext,
-    first: Cell<A>,
-    redefinitions: Stream<Rc<Command>>,
-    cell: fn(Node) -> Cell<A>,
-) -> Cell<A> {
+/// dependents name. Four nodes, besides the definition's own. The checks
+/// gave every redefinition the binding's type.
+fn bind(b: &mut BuildContext, first: Node, redefinitions: Stream<Rc<Command>>) -> Node {
     let definitions = redefinitions.construct(b, move |b, command| {
         #[expect(
             clippy::unreachable,
@@ -330,7 +340,7 @@ fn bind<A: 'static>(
         let Command::Redefine { def, .. } = &*command else {
             unreachable!("portia-repl: the checks sent {command:?} to a defined binding")
         };
-        cell(def.build(b))
+        def.build(b)
     });
     definitions.hold(b, first).switch_cell(b)
 }
