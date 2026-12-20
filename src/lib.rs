@@ -1,10 +1,11 @@
-//! A typed binding REPL over one running Portia graph.
+//! A typed binding REPL over one running Portia graph: the first steps
+//! towards a live-editable programming image in the tradition of Lisp and
+//! Smalltalk, built on FRP with Sodium's semantics as Portia implements
+//! them.
 //!
-//! Its job is to be a probe: can `construct`, Portia's counterpart of
-//! Sodium's `execute`, carry live rewiring of a running, strongly typed
-//! graph, and is it ergonomic to do so? The REPL keeps the types on
-//! purpose, so the friction shows. The findings are a note in the RFD
-//! repository. The harness that produced them is tagged `findings-harness`;
+//! It began as a probe of whether `construct`, Portia's counterpart of
+//! Sodium's `execute`, could carry live rewiring of a running, strongly
+//! typed graph. The harness that answered is tagged `findings-harness`;
 //! since then the REPL's state has moved into the graph.
 //!
 //! The commands, one parenthesized form per line, `;` starting a comment:

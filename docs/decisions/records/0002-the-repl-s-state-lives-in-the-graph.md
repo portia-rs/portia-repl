@@ -210,6 +210,11 @@ What it costs:
 - **The probe changes under its findings.** The findings note counts the
   `match`es on the parallel enums of the harness tagged `findings-harness`.
   After this, that count describes a different program.
+
+  > **2026-12-19 (after the decision):** the project is no longer a probe.
+  > It is the first steps towards a live-editable programming image, developed
+  > on its own terms, so the findings note is not updated with new counts and
+  > this cost no longer falls on anything.
 - **A checker bug poisons the runtime.** Today a panic in the checker is a
   panic in Rust code beside the graph. In a snapshot it poisons the graph.
   The checker is all `Result`s, but `Node::int()`'s `unreachable!` is

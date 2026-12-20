@@ -1,6 +1,6 @@
 [package]
 name = "portia-repl"
-description = "A typed binding REPL over one running portia graph: a probe of live rewiring through construct."
+description = "A typed binding REPL over one running portia graph: first steps towards a live-editable programming image."
 version = "0.0.1"
 authors = ["Zefira Shannon"]
 edition = "2024"

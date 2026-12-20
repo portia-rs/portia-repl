@@ -1,7 +1,6 @@
 //! The REPL's parallel enums: [`Type`], the data-free tag the REPL reasons
 //! with, and [`Node`], the concrete Portia cell it wires. Every `match` on
-//! them is a place a new type has to be added; the findings note counts
-//! them.
+//! them is a place a new type has to be added.
 //!
 //! [`Literal`] is one more enum with the same arms. It exists because a
 //! literal in a command is typed too, and can't be erased.
