@@ -1,0 +1,30 @@
+# The three gates CONTRIBUTING.md#checks owns. The commands here restate
+# it, so change that first.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  # Pinned, so a new lint in a later clippy can't fail a commit that didn't
+  # change. Raising it is a commit of its own, with whatever it asks fixed.
+  TOOLCHAIN: 1.100.1
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install "$TOOLCHAIN" --profile minimal --component clippy,rustfmt
+          rustup default "$TOOLCHAIN"
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace

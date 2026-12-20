@@ -27,7 +27,11 @@ cargo test --workspace
 
 A clippy warning fails the check like an error does. `--workspace` takes in the
 experiments sub-project, which is held to the same checks as everything else.
-Until CI runs these, running them before pushing is on whoever commits.
+CI runs them on every push to `main` and every pull request, in
+[`.github/workflows/checks.yml`](.github/workflows/checks.yml), on the Rust
+version pinned there. A newer toolchain can lint differently, so when your
+local run and CI disagree, compare versions first. Raising the pin is a commit
+of its own, with whatever the new version asks for fixed in it.
 
 ## Architecture decision records
 
