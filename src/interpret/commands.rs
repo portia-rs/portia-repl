@@ -79,16 +79,17 @@ const COMMANDS: &[Spec] = &[
         usage: "(def name expr)",
         summary: "bind `name` to an expression, or rebind it",
         detail: &[
-            "Binds `name` to `expr`. `expr` can be a literal, a binding's name,",
-            "or a call `(f arg ...)`, whose arguments are expressions too. Each",
-            "call builds a cell, and only `name` is a binding.",
+            "Binds `name` to `expr`. `expr` can be a literal, a binding's name, a",
+            "`lift`, or a defgraph's call `(g arg ...)`, whose arguments are",
+            "expressions too. Each lift and literal builds a cell, and only `name`",
+            "is a binding.",
             "",
             "Redefining a name swaps its definition in place, under anything",
             "running, and everything downstream follows. The type must stay the",
             "same, and the new definition must not make a cycle.",
             "",
-            "    (def y (add x 1))",
-            "    (def label (if (eq (mod x 3) 0) \"Fizz\" (str x)))",
+            "    (def y (lift (fn [a] (add a 1)) x))",
+            "    (def label (lift (fn [n] (if (eq (mod n 3) 0) \"Fizz\" (str n))) x))",
         ],
         arity: (2, 2),
         run: |env, args| def(env, &args[0], &args[1]),
@@ -104,7 +105,8 @@ const COMMANDS: &[Spec] = &[
             "often the body names it. A defgraph cannot be redefined, since what was",
             "built from it would not follow.",
             "",
-            "    (defgraph word-for-mod-n [x n word] (if (eq (mod x n) 0) word \"\"))",
+            "    (defgraph word-for-mod-n [x n word]",
+            "      (lift (fn [x n word] (if (eq (mod x n) 0) word \"\")) x n word))",
             "    (def fizz (word-for-mod-n x 3 \"Fizz\"))",
         ],
         arity: (3, 3),
@@ -161,6 +163,45 @@ const COMMANDS: &[Spec] = &[
     },
 ];
 
+/// A form a graph expression is built from, besides a defgraph's call: its
+/// help, as a command's.
+struct Syntax {
+    name: &'static str,
+    usage: &'static str,
+    summary: &'static str,
+    detail: &'static [&'static str],
+}
+
+const FORMS: &[Syntax] = &[
+    Syntax {
+        name: "lift",
+        usage: "(lift (fn [param ...] expr) cell ...)",
+        summary: "a cell of `expr`, over the values of the cells",
+        detail: &[
+            "A cell whose value is `expr`, with each parameter the value of its",
+            "cell, in order. It steps whenever one of them does. The cells are",
+            "graph expressions: bindings, literals, lifts and defgraph calls, one",
+            "to five of them. However big `expr` is, the lift is one node, and its",
+            "function is one more.",
+            "",
+            "    (lift (fn [a] (add a 1)) x)",
+            "    (lift (fn [n w] (if (eq (mod n 3) 0) w (str n))) x \"Fizz\")",
+        ],
+    },
+    Syntax {
+        name: "fn",
+        usage: "(fn [param ...] expr)",
+        summary: "a function of values, in a lift's function slot",
+        detail: &[
+            "A function of its parameters' values. `expr` names only the",
+            "parameters, and calls the functions `(help fns)` lists. A fn is only",
+            "ever a lift's function: it isn't a value, and can't be bound.",
+            "",
+            "    (fn [a b] (add a (mul a b)))",
+        ],
+    },
+];
+
 /// The topics of `help` besides a command's or a function's name.
 const TOPICS: [&str; 3] = ["commands", "fns", "all"];
 
@@ -169,7 +210,7 @@ const INDEX: [[&str; 2]; 4] = [
     ["(help commands)", "every command, one line each"],
     [
         "(help fns)",
-        "every function: the registry's, and your defgraphs",
+        "lift and fn, every function, and your defgraphs",
     ],
     ["(help all)", "both lists"],
     ["(help name)", "one command or function in detail"],
@@ -179,6 +220,8 @@ const INDEX: [[&str; 2]; 4] = [
 pub(crate) fn reserved(name: &str) -> Option<&'static str> {
     if COMMANDS.iter().any(|command| command.name == name) {
         Some("a command")
+    } else if FORMS.iter().any(|form| form.name == name) {
+        Some("a form")
     } else if TOPICS.contains(&name) {
         Some("a help topic")
     } else {
@@ -242,8 +285,14 @@ fn help(env: &Env, topic: Option<&Form>) -> Checked<Step> {
     Ok(Step::Say(lines))
 }
 
-/// The registry's functions, then the defgraphs, apart.
+/// The forms, then the registry's functions, then the defgraphs, apart.
 fn fns(env: &Env) -> Vec<String> {
+    let mut lines = table(
+        FORMS
+            .iter()
+            .map(|form| vec![form.usage.to_string(), form.summary.to_string()]),
+    );
+    lines.push(String::new());
     let mut rows = Vec::new();
     let mut functions = registry::all().iter().peekable();
     while let Some(first) = functions.next() {
@@ -256,7 +305,7 @@ fn fns(env: &Env) -> Vec<String> {
             rows.push(vec![String::new(), typed(overload), String::new()]);
         }
     }
-    let mut lines = table(rows);
+    lines.extend(table(rows));
     let graphdefs = env.graphdefs();
     if !graphdefs.is_empty() {
         lines.push(String::new());
@@ -274,6 +323,11 @@ fn detail(env: &Env, name: &str) -> Option<Vec<String>> {
     if let Some(command) = COMMANDS.iter().find(|command| command.name == name) {
         let mut lines = vec![command.usage.to_string(), String::new()];
         lines.extend(command.detail.iter().map(ToString::to_string));
+        return Some(lines);
+    }
+    if let Some(form) = FORMS.iter().find(|form| form.name == name) {
+        let mut lines = vec![form.usage.to_string(), String::new()];
+        lines.extend(form.detail.iter().map(ToString::to_string));
         return Some(lines);
     }
     let mut functions = registry::named(name).peekable();

@@ -4,7 +4,7 @@
 //! A function trusts the checks for its arguments' types.
 //!
 //! No polymorphism: a signature names concrete types, and an operation over
-//! two types is two entries under one name, which `def` chooses between by
+//! two types is two entries under one name, which the checks choose between by
 //! the types of its arguments. Every function is total, since a panic in a
 //! cell's function poisons the runtime: arithmetic wraps, and `div 0` and
 //! `mod 0` are 0.
@@ -17,7 +17,7 @@ pub type Apply = fn(&[Value]) -> Value;
 
 /// A registry entry.
 pub struct Function {
-    /// What `def` calls it.
+    /// What a `fn` calls it.
     pub name: &'static str,
     /// The argument types, in order.
     pub params: &'static [Type],

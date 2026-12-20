@@ -25,22 +25,21 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use portia::{BuildContext, Builder, Input, Lift, Runtime, Source, Stream};
+use portia::{BuildContext, Builder, Cell, Input, Lift, Runtime, Source, Stream};
 
 use crate::env::{Binding, Change, Env, Graphdef, Kind};
+use crate::func::Func;
 use crate::interpret::{line, split};
-use crate::registry::Apply;
 use crate::route::{Key, Router};
 use crate::ty::{Node, Type, Value};
 
 /// What a `def` asks the graph to build: a tree whose leaves are bindings,
-/// literals and parameters, and whose inner nodes are registry functions
-/// and `defgraph` calls.
+/// literals and parameters, and whose inner nodes are lifts and `defgraph`
+/// calls.
 #[derive(Debug)]
 pub enum Def {
-    /// A registry function applied to arguments, each a definition of its
-    /// own.
-    Apply(Apply, Vec<Def>),
+    /// A function lifted over cells, each a definition of its own.
+    Lift(Func, Vec<Def>),
     /// A `defgraph` called with arguments: each is built once, and the
     /// body's [`Param`](Def::Param)s share it.
     Call(Vec<Def>, Box<Def>),
@@ -53,8 +52,8 @@ pub enum Def {
 }
 
 impl Def {
-    /// Builds the definition's cell: a cell for each application and each
-    /// literal in it, and none for a binding it names. The cells under the
+    /// Builds the definition's cell: a cell for each lift, its function and
+    /// each literal in it, and none for a binding it names. The cells under the
     /// top one are plain, with no binding's switch: nothing names them, so
     /// nothing redefines them. It borrows the definition, which a command
     /// holds behind an `Rc`.
@@ -65,9 +64,10 @@ impl Def {
     /// [`build`](Def::build), inside a call whose arguments are `params`.
     fn build_with(&self, b: &mut BuildContext, params: &[Node]) -> Node {
         match self {
-            Def::Apply(f, args) => {
+            Def::Lift(func, args) => {
+                let func = b.constant(func.clone());
                 let args = build_all(b, args, params);
-                lift(b, *f, &args)
+                lift(b, func, &args)
             }
             Def::Call(args, body) => {
                 let args = build_all(b, args, params);
@@ -84,19 +84,26 @@ fn build_all(b: &mut BuildContext, defs: &[Def], params: &[Node]) -> Vec<Node> {
     defs.iter().map(|def| def.build_with(b, params)).collect()
 }
 
-/// `f` over the cells of its arguments: one node, which reads them all.
-fn lift(b: &mut BuildContext, apply: Apply, args: &[Node]) -> Node {
+/// The function in `func` over the cells of its arguments: one node, which
+/// reads the function and the arguments, so either stepping steps it.
+fn lift(b: &mut BuildContext, func: Cell<Func>, args: &[Node]) -> Node {
     match *args {
-        [one] => one.map_cell(b, move |v| apply(core::slice::from_ref(v))),
-        [one, two] => (one, two).lift(b, move |v, w| apply(&[v.clone(), w.clone()])),
-        [one, two, three] => {
-            (one, two, three).lift(b, move |v, w, u| apply(&[v.clone(), w.clone(), u.clone()]))
-        }
+        [v1] => (func, v1).lift(b, |f, v1| f.call(core::slice::from_ref(v1))),
+        [v1, v2] => (func, v1, v2).lift(b, |f, v1, v2| f.call(&[v1.clone(), v2.clone()])),
+        [v1, v2, v3] => (func, v1, v2, v3).lift(b, |f, v1, v2, v3| {
+            f.call(&[v1.clone(), v2.clone(), v3.clone()])
+        }),
+        [v1, v2, v3, v4] => (func, v1, v2, v3, v4).lift(b, |f, v1, v2, v3, v4| {
+            f.call(&[v1.clone(), v2.clone(), v3.clone(), v4.clone()])
+        }),
+        [v1, v2, v3, v4, v5] => (func, v1, v2, v3, v4, v5).lift(b, |f, v1, v2, v3, v4, v5| {
+            f.call(&[v1.clone(), v2.clone(), v3.clone(), v4.clone(), v5.clone()])
+        }),
         #[expect(
             clippy::unreachable,
-            reason = "the checks gave every application its function's arity, and the registry's are 1 to 3"
+            reason = "the checks give a lift one to five cells, as many as Portia's tuple lift takes besides the function"
         )]
-        _ => unreachable!("portia-repl: a function of {} arguments", args.len()),
+        _ => unreachable!("portia-repl: a lift over {} cells", args.len()),
     }
 }
 

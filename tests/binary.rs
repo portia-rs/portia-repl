@@ -28,7 +28,9 @@ fn a_redefinition_under_a_real_timer_neither_restarts_nor_skips_it() {
         .write_all(b"(tick t 20)\n(watch t)\n(def out t)\n(watch out)\n")
         .unwrap();
     thread::sleep(Duration::from_millis(300));
-    stdin.write_all(b"(def out (add t 1000))\n").unwrap();
+    stdin
+        .write_all(b"(def out (lift (fn [t] (add t 1000)) t))\n")
+        .unwrap();
     thread::sleep(Duration::from_millis(300));
     drop(stdin);
     let output = child.wait_with_output().unwrap();

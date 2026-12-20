@@ -35,23 +35,26 @@ fn if_takes_the_signature_its_arguments_name() {
         &[
             ("(input p true)", &[]),
             ("(input a 5)", &[]),
-            ("(def i (if p a 0))", &[]),
-            ("(def s (if p \"yes\" \"no\"))", &[]),
+            ("(def i (lift (fn [p a] (if p a 0)) p a))", &[]),
+            ("(def s (lift (fn [p] (if p \"yes\" \"no\")) p))", &[]),
             ("(watch i)", &["i = 5"]),
             ("(watch s)", &["s = yes"]),
             ("(set p false)", &["i = 0", "s = no"]),
             (
-                "(def x (if p a \"no\"))",
+                "(def x (lift (fn [p a] (if p a \"no\")) p a))",
                 &["error: if takes (Bool, Int, Int) or (Bool, Str, Str), \
                      and p a \"no\" is (Bool, Int, Str)"],
             ),
-            ("(def x (if p a))", &["error: if takes 3 arguments, not 2"]),
             (
-                "(def x (str p))",
+                "(def x (lift (fn [p a] (if p a)) p a))",
+                &["error: if takes 3 arguments, not 2"],
+            ),
+            (
+                "(def x (lift (fn [p] (str p)) p))",
                 &["error: str takes Int as argument 1, and p is Bool"],
             ),
             (
-                "(def x (add \"a\" 1))",
+                "(def x (lift (fn [a] (add \"a\" a)) a))",
                 &["error: add takes Int as argument 1, and \"a\" is Str"],
             ),
         ],
@@ -66,15 +69,17 @@ fn a_str_binding_is_rebound_like_any_other() {
         &[
             ("(input a 5)", &[]),
             ("(input p true)", &[]),
-            ("(def s (if p \"yes\" \"no\"))", &[]),
+            ("(def s (lift (fn [p] (if p \"yes\" \"no\")) p))", &[]),
             ("(watch s)", &["s = yes"]),
-            ("(def s (str a))", &["s = 5"]),
+            ("(def s (lift (fn [a] (str a)) a))", &["s = 5"]),
             ("(set a 6)", &["s = 6"]),
             ("(def s a)", &["error: s is Str, and a is Int"]),
-            ("(def t (if p s s))", &[]),
+            ("(def t (lift (fn [p s] (if p s s)) p s))", &[]),
             (
-                "(def s (if p t \"no\"))",
-                &["error: (def s (if p t \"no\")) would make a cycle: s -> t -> s"],
+                "(def s (lift (fn [p t] (if p t \"no\")) p t))",
+                &[
+                    "error: (def s (lift (fn [p t] (if p t \"no\")) p t)) would make a cycle: s -> t -> s",
+                ],
             ),
         ],
     );
