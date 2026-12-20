@@ -157,6 +157,22 @@ fn a_tick_is_an_input_only_its_timer_sets() {
     assert_eq!(ticks.timers(), 2);
 }
 
+/// Only the binding in the namespace holds a tick's input: nothing anchors
+/// the token its timer sends to. So a collection before anything watches
+/// it must leave the input live, or the next tick is a send to a collected
+/// input, which panics a debug build.
+#[test]
+fn a_tick_keeps_ticking_after_a_collection() {
+    let (mut repl, ticks) = with_manual_clock();
+    ticking(&mut repl, &ticks, &[("(tick t 1000)", &[])]);
+    repl.live_nodes();
+    ticking(
+        &mut repl,
+        &ticks,
+        &[(TICK, &[]), ("(watch t)", &["t = 1"]), (TICK, &["t = 2"])],
+    );
+}
+
 /// The demo as it's shown, nested: FizzBuzz fed by hand, then handed to
 /// the timer, then splash on multiples of 7 as one new binding and one
 /// redefinition, under the running timer.

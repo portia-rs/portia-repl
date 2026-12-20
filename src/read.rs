@@ -10,10 +10,12 @@
 
 use std::fmt;
 
+use portia::Trace;
+
 use crate::ty::Literal;
 
 /// What the reader reads.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Trace)]
 pub enum Form {
     /// An integer, a boolean or a string.
     Literal(Literal),

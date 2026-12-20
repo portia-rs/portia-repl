@@ -1,0 +1,14 @@
+[package]
+name = "adr-research"
+version = "0.0.0"
+edition = "2024"
+# Matches the repository's root LICENSE, which already covers this directory.
+# Stated explicitly so tooling that reads package metadata rather than the
+# LICENSE file sees it too; `publish = false` does not imply a license.
+license = "Apache-2.0"
+# Nothing here is part of the REPL; it exists so what an ADR quotes can be
+# re-derived instead of taken on trust.
+publish = false
+description = "Experiments backing the decision records in docs/decisions/"
+
+[dependencies]
