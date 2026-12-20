@@ -24,7 +24,8 @@ cargo run < fizzbuzz.portia            # the FizzBuzz demo, piped
 ```
 
 The gates are owned by
-[`CONTRIBUTING.md`](CONTRIBUTING.md#checks). They build on the host.
+[`CONTRIBUTING.md`](CONTRIBUTING.md#checks). They build on the host, on the
+toolchain `rust-toolchain.toml` pins.
 
 ### How a line moves
 
@@ -37,7 +38,7 @@ map:
    graph's one `Input<String>`.
 2. In a snapshot of `Env` (`env.rs`), `interpret` reads the line (`read.rs`)
    and checks it (`check.rs`). Each check is a free function of `&Env`. The
-   result is a `Command`, an `Effect`, or both.
+   result is a `Command` or an `Effect`, never both.
 3. Commands go onto one shared stream. Minted keys (`route.rs`) dispatch each
    one to the root construct, or to the binding it sets or redefines
    (`graph.rs`).
@@ -60,6 +61,10 @@ it covers.
   listeners and the output. Owner: 0002, `repl.rs`.
 - **Registry functions are total.** A panic in a cell's function poisons the
   runtime. Owner: `registry.rs`.
+- **A line gives a `Command` or an `Effect`, never both.** The effects a
+  command's construct emits join the line's on one stream through an
+  `or_else`, which would drop one of two firing in the same instant. Owner:
+  `split` in `interpret.rs`.
 - **A match on the parallel enums names every arm**, so a new type is a
   compile error wherever it's needed. `ty.rs` lints itself for this; elsewhere
   it's on you. Owner: `ty.rs`.

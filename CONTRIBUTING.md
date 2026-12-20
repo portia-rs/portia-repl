@@ -49,11 +49,13 @@ CI reads the version from `Cargo.toml`, so raising `rust-version` is the whole
 change, and it's a decision about who can build the crate rather than
 something done to fix a build. Clippy reads `rust-version` too, and won't
 suggest an API newer than it.
-CI runs them on every push to `main` and every pull request, in
-[`.github/workflows/checks.yml`](.github/workflows/checks.yml), on the Rust
-version pinned there. A newer toolchain can lint differently, so when your
-local run and CI disagree, compare versions first. Raising the pin is a commit
-of its own, with whatever the new version asks for fixed in it.
+The gates run on the toolchain [`rust-toolchain.toml`](rust-toolchain.toml)
+pins, which rustup picks up for any `cargo` run in the repository, so a local
+run and CI agree. Another version's clippy lints differently, and would fail
+code nobody touched. Raising the pin is a commit of its own, with whatever the
+new version asks for fixed in it. CI runs the gates on every push to `main` and
+every pull request, in
+[`.github/workflows/checks.yml`](.github/workflows/checks.yml).
 
 ## Panics state their reason
 
