@@ -1,4 +1,4 @@
-//! ADR 0003: is rebuilding a binding with `sample` the same as a switch per
+//! Is rebuilding a binding with `sample` the same as a switch per
 //! slot?
 //!
 //! A named `hold` over a stream `a` has its input moved to a stream `b`,
@@ -103,7 +103,7 @@ fn show(instants: &[&[Send]]) -> String {
         .join(" ")
 }
 
-fn main() {
+pub fn main() {
     let scenarios: [(&str, &[&[Send]]); 4] = [
         (
             "one send per instant",

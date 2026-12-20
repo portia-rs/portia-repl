@@ -1,4 +1,4 @@
-//! ADR 0003: what a node costs, against what it runs.
+//! What a node costs, against what it runs.
 //!
 //! The same work, adding 1 to an input n times, built four ways, and timed
 //! per send:
@@ -100,7 +100,7 @@ impl Build {
                 x.map_cell(b, move |v| code(*v))
             }
             Build::Native => {
-                let k = black_box(n as i64);
+                let k = black_box(i64::try_from(n).unwrap_or(i64::MAX));
                 x.map_cell(b, move |v| v.wrapping_add(k))
             }
         }
@@ -125,7 +125,8 @@ fn run(build: Build, n: usize) -> (f64, i64) {
     for i in 0..SENDS {
         rt.send(input, black_box(i));
     }
-    let ns = start.elapsed().as_nanos() as f64 / SENDS as f64;
+    let ns =
+        start.elapsed().as_secs_f64() * 1e9 / f64::from(u32::try_from(SENDS).unwrap_or(u32::MAX));
     (ns, sum.get())
 }
 
@@ -143,7 +144,7 @@ fn measure(build: Build, n: usize) -> (f64, i64) {
     (times[RUNS / 2], checksum.unwrap_or_default())
 }
 
-fn main() {
+pub fn main() {
     let (ns, _) = measure(Build::Baseline, 0);
     println!("{:<24} {ns:>6.0} ns/send", Build::Baseline.label());
     println!();
