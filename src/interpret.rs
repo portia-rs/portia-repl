@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::check::{
-    Checked, Scope, check, cycle, fresh, identifier, literal_of, lookup, shape, uses,
+    Checked, Scope, check, cycle, fresh, literal_of, lookup, params_of, shape, uses,
 };
 use crate::env::{Env, Graphdef, Kind};
 use crate::graph::{Command, Effect};
@@ -78,7 +78,8 @@ fn tick(env: &Env, name: &Form, period: &Form) -> Checked<Step> {
     }))
 }
 
-/// `(def y (f a b))` or `(def y x)`, of a new name or an existing one.
+/// `(def y (lift (fn [a] (f a)) x))` or `(def y x)`, of a new name or an
+/// existing one.
 fn def(env: &Env, name: &Form, definition: &Form) -> Checked<Step> {
     let shown = definition.to_string();
     let bound = match name {
@@ -125,9 +126,9 @@ fn def(env: &Env, name: &Form, definition: &Form) -> Checked<Step> {
     }))
 }
 
-/// `(defgraph g [a b] (f a b))`: a name for the body, which a call
-/// builds afresh with the call's arguments for its parameters. The body
-/// names only its parameters, and functions in the registry or defined
+/// `(defgraph g [a b] (lift (fn [x y] (f x y)) a b))`: a name for the
+/// body, which a call builds afresh with the call's arguments for its
+/// parameters. The body names only its parameters, and defgraphs defined
 /// before it, with their arities; its types are checked at each call.
 fn defgraph(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step> {
     if let Form::Symbol(name) = name
@@ -142,20 +143,7 @@ fn defgraph(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step>
     if registry::named(name).next().is_some() {
         return Err(format!("{name} is a function in the registry"));
     }
-    let Form::Vector(forms) = params else {
-        return Err(format!("{params} is not a vector of parameters"));
-    };
-    let mut names: Vec<String> = Vec::with_capacity(forms.len());
-    for form in forms {
-        let param = match form {
-            Form::Symbol(param) if identifier(param) => param,
-            _ => return Err(format!("{form} cannot be a name")),
-        };
-        if names.contains(param) {
-            return Err(format!("{params} names {param} twice"));
-        }
-        names.push(param.clone());
-    }
+    let names = params_of(params)?;
     shape(env, name, &names, body)?;
     Ok(Step::Send(Command::Defgraph(Graphdef {
         name: name.to_string(),
