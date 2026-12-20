@@ -37,7 +37,7 @@ fn a_redefinition_under_a_real_timer_neither_restarts_nor_skips_it() {
     // The timer's count, 0 and then every send, with no gap and no restart.
     let t = values(&stdout, "t");
     assert!(t.len() > 3, "{stdout}");
-    assert_eq!(t, (0..t.len() as i64).collect::<Vec<_>>(), "{stdout}");
+    assert_eq!(t, (0_i64..).take(t.len()).collect::<Vec<_>>(), "{stdout}");
 
     // `out` follows `t`, and from the redefinition on is `t + 1000`: its
     // count never goes back and never skips, and repeats once, at the
@@ -50,7 +50,7 @@ fn a_redefinition_under_a_real_timer_neither_restarts_nor_skips_it() {
     );
     let counts: Vec<i64> = out.iter().map(|v| v % 1000).collect();
     for (i, pair) in counts.windows(2).enumerate() {
-        let step = if i + 1 == moved { 0 } else { 1 };
+        let step = i64::from(i + 1 != moved);
         assert_eq!(pair[1] - pair[0], step, "{stdout}");
     }
     assert!(out[moved..].iter().all(|&v| v >= 1000), "{stdout}");

@@ -28,6 +28,7 @@ pub struct Repl {
 
 impl Repl {
     /// A REPL with an empty graph, whose ticks run on the wall clock.
+    #[must_use]
     pub fn new() -> Repl {
         Repl::with_clock(WallClock)
     }

@@ -89,29 +89,26 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Type
     if let Some(f) = candidates.iter().find(|f| f.params == types) {
         return Ok((f.result, Def::Apply(f.wire, checked)));
     }
-    Err(match candidates.as_slice() {
-        [f] => {
-            let i = (0..types.len())
-                .find(|&i| f.params[i] != types[i])
-                .expect("an argument of another type");
-            format!(
-                "{function} takes {} as argument {}, and {} is {}",
-                f.params[i],
-                i + 1,
-                args[i],
-                types[i]
-            )
-        }
-        _ => {
-            let takes: Vec<String> = candidates.iter().map(|f| signature(f.params)).collect();
-            let args: Vec<String> = args.iter().map(Form::to_string).collect();
-            format!(
-                "{function} takes {}, and {} is {}",
-                takes.join(" or "),
-                args.join(" "),
-                signature(&types)
-            )
-        }
+    Err(if let [f] = candidates.as_slice() {
+        let i = (0..types.len())
+            .find(|&i| f.params[i] != types[i])
+            .expect("an argument of another type");
+        format!(
+            "{function} takes {} as argument {}, and {} is {}",
+            f.params[i],
+            i + 1,
+            args[i],
+            types[i]
+        )
+    } else {
+        let takes: Vec<String> = candidates.iter().map(|f| signature(f.params)).collect();
+        let args: Vec<String> = args.iter().map(Form::to_string).collect();
+        format!(
+            "{function} takes {}, and {} is {}",
+            takes.join(" or "),
+            args.join(" "),
+            signature(&types)
+        )
     })
 }
 

@@ -56,7 +56,7 @@ fn main() {
                         }
                     }
                     // Ctrl-C drops the line being typed, not the running graph.
-                    Err(ReadlineError::Interrupted) => continue,
+                    Err(ReadlineError::Interrupted) => {}
                     Err(_) => break,
                 }
             }
@@ -76,12 +76,12 @@ fn main() {
         });
     }
     for event in inbox {
-        let printed = match event {
+        let lines = match event {
             Event::Line(line) => repl.run(&line),
             Event::Wake => repl.pump(),
             Event::End => break,
         };
-        for line in printed {
+        for line in lines {
             match &mut printer {
                 // Between two readlines the printer writes the line as is,
                 // and the next prompt clears a line with no newline.

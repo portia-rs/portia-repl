@@ -149,7 +149,7 @@ impl<'a> Tokens<'a> {
                 let Some(end) = self.rest[1..].find('"') else {
                     return Err("a string is not closed".to_string());
                 };
-                let text = self.rest[1..1 + end].to_string();
+                let text = self.rest[1..=end].to_string();
                 self.rest = &self.rest[end + 2..];
                 Token::Str(text)
             }

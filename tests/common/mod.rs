@@ -34,7 +34,7 @@ pub fn ticking(repl: &mut Repl, ticks: &Ticks, steps: &[(&str, &[&str])]) {
         };
         let mut expected: Vec<&str> = expected.to_vec();
         printed.sort();
-        expected.sort();
+        expected.sort_unstable();
         assert_eq!(printed, expected, "after `{command}`");
     }
 }

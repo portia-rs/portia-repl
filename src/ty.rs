@@ -43,6 +43,7 @@ pub enum Node {
 
 impl Node {
     /// The cell's type.
+    #[must_use]
     pub fn ty(self) -> Type {
         match self {
             Node::IntCell(_) => Type::Int,
@@ -54,6 +55,7 @@ impl Node {
     /// The `Int` cell. The REPL checked the argument's [`Type`] before it
     /// sent the command, so any other arm is a bug in the checks; it panics
     /// in graph code, which poisons the runtime.
+    #[must_use]
     pub fn int(self) -> Cell<i64> {
         match self {
             Node::IntCell(cell) => cell,
@@ -62,6 +64,7 @@ impl Node {
     }
 
     /// The `Bool` cell, as [`int`](Node::int).
+    #[must_use]
     pub fn bool(self) -> Cell<bool> {
         match self {
             Node::BoolCell(cell) => cell,
@@ -70,6 +73,7 @@ impl Node {
     }
 
     /// The `Str` cell, as [`int`](Node::int).
+    #[must_use]
     pub fn str(self) -> Cell<String> {
         match self {
             Node::StrCell(cell) => cell,
@@ -95,6 +99,7 @@ pub enum Literal {
 
 impl Literal {
     /// The literal's type.
+    #[must_use]
     pub fn ty(&self) -> Type {
         match self {
             Literal::Int(_) => Type::Int,
