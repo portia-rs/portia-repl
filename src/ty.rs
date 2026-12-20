@@ -4,6 +4,11 @@
 //!
 //! [`Literal`] is one more enum with the same arms. It exists because a
 //! literal in a command is typed too, and can't be erased.
+//!
+//! So a match here names every arm, and the lint below holds this module to
+//! it: a new type is then a compile error at every match that needs it.
+
+#![warn(clippy::wildcard_enum_match_arm)]
 
 use core::fmt;
 
@@ -59,7 +64,7 @@ impl Node {
     pub fn int(self) -> Cell<i64> {
         match self {
             Node::IntCell(cell) => cell,
-            other => mismatch(Type::Int, other),
+            other @ (Node::BoolCell(_) | Node::StrCell(_)) => mismatch(Type::Int, other),
         }
     }
 
@@ -68,7 +73,7 @@ impl Node {
     pub fn bool(self) -> Cell<bool> {
         match self {
             Node::BoolCell(cell) => cell,
-            other => mismatch(Type::Bool, other),
+            other @ (Node::IntCell(_) | Node::StrCell(_)) => mismatch(Type::Bool, other),
         }
     }
 
@@ -77,7 +82,7 @@ impl Node {
     pub fn str(self) -> Cell<String> {
         match self {
             Node::StrCell(cell) => cell,
-            other => mismatch(Type::Str, other),
+            other @ (Node::IntCell(_) | Node::BoolCell(_)) => mismatch(Type::Str, other),
         }
     }
 }
@@ -131,7 +136,7 @@ impl Literal {
                 values
                     .filter_map(|value| match value {
                         Literal::Int(n) => Some(n),
-                        _ => None,
+                        Literal::Bool(_) | Literal::Str(_) => None,
                     })
                     .hold(b, n),
             ),
@@ -139,7 +144,7 @@ impl Literal {
                 values
                     .filter_map(|value| match value {
                         Literal::Bool(p) => Some(p),
-                        _ => None,
+                        Literal::Int(_) | Literal::Str(_) => None,
                     })
                     .hold(b, p),
             ),
@@ -147,7 +152,7 @@ impl Literal {
                 values
                     .filter_map(|value| match value {
                         Literal::Str(text) => Some(text),
-                        _ => None,
+                        Literal::Int(_) | Literal::Bool(_) => None,
                     })
                     .hold(b, text),
             ),

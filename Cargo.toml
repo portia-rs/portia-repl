@@ -13,7 +13,8 @@ members = ["docs/decisions/experiments"]
 
 # The lints beyond the defaults that the gates hold every crate to, which
 # CONTRIBUTING.md#checks owns. rustc's and clippy's run under
-# `cargo clippy`, rustdoc's only under `cargo doc`.
+# `cargo clippy`, rustdoc's only under `cargo doc`. src/ty.rs turns on
+# wildcard_enum_match_arm for itself.
 [workspace.lints.rust]
 missing_docs = "warn"
 redundant_lifetimes = "warn"

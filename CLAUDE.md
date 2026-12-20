@@ -59,6 +59,9 @@ it covers.
   listeners and the output. Owner: 0002, `repl.rs`.
 - **Registry functions are total.** A panic in a cell's function poisons the
   runtime. Owner: `registry.rs`.
+- **A match on the parallel enums names every arm**, so a new type is a
+  compile error wherever it's needed. `ty.rs` lints itself for this; elsewhere
+  it's on you. Owner: `ty.rs`.
 - **Every panic in `src/` states its reason** in an
   `#[expect(clippy::…, reason = "…")]` naming the invariant it relies on. Tests
   are exempt. Owner: `CONTRIBUTING.md#panics-state-their-reason`.

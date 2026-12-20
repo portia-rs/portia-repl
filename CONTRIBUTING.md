@@ -28,7 +28,10 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-it
 
 A warning fails a check like an error does. The lints beyond the defaults are
 set in `[workspace.lints]` in `Cargo.toml`, so the commands above pick them up
-with no flags of their own. `unsafe_code` is forbidden, so no `allow` can turn
+with no flags of their own. The one exception is `src/ty.rs`, which turns on
+`clippy::wildcard_enum_match_arm` for itself alone. A match on its parallel
+enums names every arm, so adding a type fails to compile wherever it's needed,
+while a `_` arm elsewhere, on a `Form` say, still means "anything else". `unsafe_code` is forbidden, so no `allow` can turn
 it back on. The doc build is what checks links between items, like
 ``[`Env`]``, private ones included: clippy doesn't. `--workspace` takes in the
 experiments sub-project, which is held to the same checks as everything else.
