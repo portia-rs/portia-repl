@@ -131,7 +131,7 @@ other lacks.
 expressions make nodes and value expressions run inside them. `map`, `lift`,
 `filter`, `snapshot`, `hold`, `accumulate` and `merge` are written out.
 `(def y (add x 1))` is no longer a `lift`; it's a type error, since `add` is a
-value function and `x` is a cell. It's written `(def y (lift [x] (add x 1)))`.
+value function and `x` is a cell. It's written `(def y (lift (fn [a] (add a 1)) x))`.
 
 **Inputs are streams, with their type written out.** `(input x Int)`. A stream
 has no current value, so there's no literal to give the type. A cell comes from
@@ -140,8 +140,17 @@ no longer says what it does, since nothing is set. `(watch s)` on a stream
 prints only when it fires, with nothing to print now.
 
 **Lambdas are syntax in a combinator's function slot**, not values:
-`(map s (fn [x] (mul x 2)))`. Function types never enter `Type`, so the type
-system stays first-order. **`defn` names a value-level function**:
+`(map (fn [x] (mul x 2)) s)`. Function types never enter `Type`, so the type
+system stays first-order.
+
+**Every combinator takes its function first.** `lift` has to, since it takes
+any number of cells, so the rest follow it: one rule to learn and to document.
+`(lift (fn [a b] (add a (mul a b))) x y)` maps `x` to `a` and `y` to `b`. The
+arguments are graph expressions, so a literal or another `lift` can be one:
+`(lift (fn [a n] (mod a n)) x 3)` passes 3 as a constant cell. A value written
+in the body is part of the function; a value passed as an argument is a slot
+of its own. **A lambda's body sees only its parameters.** A binding named in
+it is an error, since it's a cell; it's passed as an argument instead. **`defn` names a value-level function**:
 `(defn word [x n w] (if (eq (mod x n) 0) w ""))`. `defgraph` stays, for a body
 of graph building.
 
@@ -208,7 +217,7 @@ transaction, and a timer sends in its own, so the REPL keeps it today. Avrana
 is expected to keep it too: an edit and an event in one transaction is not
 something either should ever do.
 
-**A stateful node is a binding of its own.** In `(def y (map (hold s 0) …))`,
+**A stateful node is a binding of its own.** In `(def y (map … (hold s 0)))`,
 the `hold` has no name. Rebuilding `y` would reset it, with no name to
 `sample`. So it's refused, and the user writes the `hold` as a binding.
 
@@ -275,6 +284,14 @@ What it costs:
 an implicit `map`, or an error. And it's a node per function, where an
 explicit `lift` is one node for the whole body. Two ways to write one thing,
 and the shorter one is slower.
+
+**`lift` with a vector of cells.** `(lift [x] (add x 1))`, where each name in
+the vector is a cell outside and its value inside. It's shorter, but it's
+sugar for `(lift (fn [x] (add x 1)) x)`, and the sugar costs more than it
+saves. `lift` would be the one combinator without a function slot. Passing a
+literal or an expression would need a let-style vector to name it. And a
+`defn` wouldn't fit: `(lift word x 3 "Fizz")` puts a name where the `fn` was,
+which only works if there's a slot for it.
 
 **Streams first, under the implicit lift.** It would ship streams sooner, but
 it would mean deciding what `(add s 1)` means for a stream, and taking that
