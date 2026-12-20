@@ -8,7 +8,7 @@ use crate::env::{Binding, Env};
 use crate::graph::Def;
 use crate::read::Form;
 use crate::registry::{self, Function};
-use crate::ty::{Literal, Type};
+use crate::ty::{Type, Value};
 
 pub(crate) type Checked<T> = Result<T, String>;
 
@@ -87,7 +87,7 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Type
     }
     let candidates: Vec<&Function> = registry::named(function).collect();
     if let Some(f) = candidates.iter().find(|f| f.params == types) {
-        return Ok((f.result, Def::Apply(f.wire, checked)));
+        return Ok((f.result, Def::Apply(f.apply, checked)));
     }
     Err(if let [f] = candidates.as_slice() {
         #[expect(
@@ -215,7 +215,7 @@ pub(crate) fn identifier(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-pub(crate) fn literal_of(form: &Form) -> Checked<Literal> {
+pub(crate) fn literal_of(form: &Form) -> Checked<Value> {
     match form {
         Form::Literal(literal) => Ok(literal.clone()),
         _ => Err(format!("{form} is not a literal")),

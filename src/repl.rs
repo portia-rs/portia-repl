@@ -14,7 +14,7 @@ use portia::Listener;
 use crate::check::Checked;
 use crate::clock::{Clock, WallClock};
 use crate::graph::{Effect, Graph};
-use crate::ty::Node;
+use crate::ty::Value;
 
 /// The REPL: one running graph, which holds the bindings, and what the
 /// REPL keeps outside it: the clock, the watches' listeners and the output.
@@ -101,11 +101,8 @@ impl Repl {
                     label: name.clone(),
                 };
                 let runtime = self.graph.runtime();
-                let listener = match node {
-                    Node::IntCell(cell) => runtime.listen_cell(cell, move |n| print.line(n)),
-                    Node::BoolCell(cell) => runtime.listen_cell(cell, move |p| print.line(p)),
-                    Node::StrCell(cell) => runtime.listen_cell(cell, move |text| print.line(text)),
-                };
+                let listener =
+                    runtime.listen_cell(node, move |value: &Value| print.line(&value.unquoted()));
                 self.watching.insert(name, listener);
             }
             Effect::Unwatch(name) => {
