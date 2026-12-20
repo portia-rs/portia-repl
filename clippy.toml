@@ -1,0 +1,3 @@
+# FizzBuzz is the game's name in prose, not code. ".." keeps clippy's
+# defaults alongside it.
+doc-valid-idents = ["FizzBuzz", ".."]

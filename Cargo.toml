@@ -11,6 +11,28 @@ publish = false
 [workspace]
 members = ["docs/decisions/experiments"]
 
+# The doc lints the gates hold every crate to: clippy's run under
+# `cargo clippy`, rustdoc's only under `cargo doc`. CONTRIBUTING.md#checks.
+[workspace.lints.rust]
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+doc_broken_link = "warn"
+doc_comment_double_space_linebreaks = "warn"
+doc_link_code = "warn"
+doc_link_with_quotes = "warn"
+doc_markdown = "warn"
+doc_paragraphs_missing_punctuation = "warn"
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+too_long_first_doc_paragraph = "warn"
+
+[workspace.lints.rustdoc]
+unescaped_backticks = "warn"
+
+[lints]
+workspace = true
+
 [dependencies]
 portia = { version = "0.0.1", features = ["derive"] }
 # Pinned to master: 18.0.1 holds a watch line printed just after a command

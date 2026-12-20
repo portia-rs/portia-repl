@@ -17,11 +17,12 @@ cargo test --test rebinding            # one file in tests/
 cargo test --test rebinding <name>     # one test
 cargo fmt --check                      # gate
 cargo clippy --workspace --all-targets -- -D warnings   # gate
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items   # gate
 cargo run                              # interactive; (help) lists the commands
 cargo run < fizzbuzz.portia            # the FizzBuzz demo, piped
 ```
 
-The three gates are owned by
+The four gates are owned by
 [`CONTRIBUTING.md`](CONTRIBUTING.md#checks). They build on the host.
 
 ### How a line moves

@@ -11,4 +11,7 @@ license = "Apache-2.0"
 publish = false
 description = "Experiments backing the decision records in docs/decisions/"
 
+[lints]
+workspace = true
+
 [dependencies]
