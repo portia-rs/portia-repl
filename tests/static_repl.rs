@@ -13,8 +13,8 @@ fn a_diamond_prints_one_correct_update_per_set() {
         &mut repl,
         &[
             ("(input a 1)", &[]),
-            ("(def b (add a a))", &[]),
-            ("(def c (mul a b))", &[]),
+            ("(def b (lift (fn [a] (add a a)) a))", &[]),
+            ("(def c (lift (fn [a b] (mul a b)) a b))", &[]),
             ("(watch c)", &["c = 2"]),
             ("(set a 2)", &["c = 8"]),
             ("(set a 3)", &["c = 18"]),
@@ -28,8 +28,8 @@ fn an_ill_typed_def_is_rejected_and_leaves_the_graph_unchanged() {
     let mut repl = Repl::new();
     for line in [
         "(input a 1)",
-        "(def b (add a a))",
-        "(def c (mul a b))",
+        "(def b (lift (fn [a] (add a a)) a))",
+        "(def c (lift (fn [a b] (mul a b)) a b))",
         "(watch c)",
     ] {
         repl.run(line);
@@ -39,7 +39,7 @@ fn an_ill_typed_def_is_rejected_and_leaves_the_graph_unchanged() {
     transcript(
         &mut repl,
         &[(
-            "(def d (add a true))",
+            "(def d (lift (fn [a] (add a true)) a))",
             &["error: add takes Int as argument 2, and true is Bool"],
         )],
     );
@@ -66,35 +66,53 @@ fn each_check_rejects_before_the_graph_is_touched() {
         &[
             // 1: the function exists and the argument count is its arity.
             ("(def x (frob a))", &["error: no function named frob"]),
-            ("(def x (add a))", &["error: add takes 2 arguments, not 1"]),
             (
-                "(def x (not p p))",
+                "(def x (lift (fn [a] (add a)) a))",
+                &["error: add takes 2 arguments, not 1"],
+            ),
+            (
+                "(def x (lift (fn [p] (not p p)) p))",
                 &["error: not takes 1 arguments, not 2"],
             ),
             // 2: each argument's type is the signature's.
             (
-                "(def x (if a a a))",
+                "(def x (lift (fn [a] (if a a a)) a))",
                 &[
                     "error: if takes (Bool, Int, Int) or (Bool, Str, Str), and a a a is (Int, Int, Int)",
                 ],
             ),
             (
-                "(def x (and p 3))",
+                "(def x (lift (fn [p] (and p 3)) p))",
                 &["error: and takes Bool as argument 2, and 3 is Int"],
             ),
             // 3: no cycle. A new name is not bound until its definition
             // is, so the only cycle it could make is through itself.
-            ("(def x (add x 1))", &["error: no binding named x"]),
-            // Names: an argument names a binding, a new name is fresh.
-            ("(def x (add a q))", &["error: no binding named q"]),
             (
-                "(def a (add a 1))",
+                "(def x (lift (fn [x] (add x 1)) x))",
+                &["error: no binding named x"],
+            ),
+            // Names: an argument names a binding, a new name is fresh.
+            (
+                "(def x (lift (fn [a q] (add a q)) a q))",
+                &["error: no binding named q"],
+            ),
+            (
+                "(def a (lift (fn [a] (add a 1)) a))",
                 &["error: a is an input, and an input cannot be redefined"],
             ),
-            ("(def 3 (add a 1))", &["error: 3 cannot be a name"]),
-            ("(def -x (add a 1))", &["error: -x cannot be a name"]),
+            (
+                "(def 3 (lift (fn [a] (add a 1)) a))",
+                &["error: 3 cannot be a name"],
+            ),
+            (
+                "(def -x (lift (fn [a] (add a 1)) a))",
+                &["error: -x cannot be a name"],
+            ),
             ("(def x [a])", &["error: [a] is not an expression"]),
-            ("(def x (add [a] 1))", &["error: [a] is not an expression"]),
+            (
+                "(def x (lift (fn [p1] (add p1 1)) [a]))",
+                &["error: [a] is not an expression"],
+            ),
             ("(def true p)", &["error: true cannot be a name"]),
             ("(input a 2)", &["error: a is already bound"]),
             ("(input z nope)", &["error: nope is not a literal"]),
@@ -114,7 +132,7 @@ fn set_is_checked_against_the_input_s_type() {
         &mut repl,
         &[
             ("(input a 5)", &[]),
-            ("(def b (neg a))", &[]),
+            ("(def b (lift (fn [a] (neg a)) a))", &[]),
             ("(watch b)", &["b = -5"]),
             ("(set a true)", &["error: a is Int, and true is Bool"]),
             ("(set b 4)", &["error: b is not an input"]),
@@ -156,9 +174,12 @@ fn every_function_in_the_registry_computes_what_it_says() {
     for line in lines {
         repl.run(&line);
     }
+    // Each is a lift over every input, whichever its body reads.
     for (name, def, value) in defs {
         assert_eq!(
-            repl.run(&format!("(def {name} ({def}))")),
+            repl.run(&format!(
+                "(def {name} (lift (fn [x y p q] ({def})) x y p q))"
+            )),
             Vec::<String>::new()
         );
         assert_eq!(
@@ -246,10 +267,10 @@ fn div_and_mod_put_a_back_together() {
     for line in [
         "(input a 0)",
         "(input n 1)",
-        "(def back (add (mul n (div a n)) (mod a n)))",
-        "(def same (eq back a))",
-        "(def rem-ok (not (gt 0 (mod a n))))",
-        "(def ok (and same rem-ok))",
+        "(def back (lift (fn [n a] (add (mul n (div a n)) (mod a n))) n a))",
+        "(def same (lift (fn [back a] (eq back a)) back a))",
+        "(def rem-ok (lift (fn [a n] (not (gt 0 (mod a n)))) a n))",
+        "(def ok (lift (fn [same rem-ok] (and same rem-ok)) same rem-ok))",
     ] {
         assert_eq!(repl.run(line), Vec::<String>::new(), "`{line}` printed");
     }
@@ -270,7 +291,7 @@ fn unwatch_stops_one_watch_and_leaves_the_binding() {
         &mut repl,
         &[
             ("(input a 1)", &[]),
-            ("(def b (add a 1))", &[]),
+            ("(def b (lift (fn [a] (add a 1)) a))", &[]),
             ("(watch a)", &["a = 1"]),
             ("(watch b)", &["b = 2"]),
             ("(unwatch b)", &[]),
@@ -283,7 +304,7 @@ fn unwatch_stops_one_watch_and_leaves_the_binding() {
             ("(unwatch b)", &[]),
             ("(set a 4)", &[]),
             // The bindings are still there, and still compute.
-            ("(def b (mul a 10))", &[]),
+            ("(def b (lift (fn [a] (mul a 10)) a))", &[]),
             ("(watch b)", &["b = 40"]),
         ],
     );

@@ -24,24 +24,36 @@ fn sentinel_demo(seed: Option<u64>) -> (Repl, Ticks) {
             ("(watch out)", &["out = 0"]),
             (TICK, &["out = 1"]),
             (TICK, &["out = 2"]),
-            ("(def m3 (mod t 3))", &[]),
-            ("(def fizz (eq m3 0))", &[]),
+            ("(def m3 (lift (fn [t] (mod t 3)) t))", &[]),
+            ("(def fizz (lift (fn [m3] (eq m3 0)) m3))", &[]),
             (TICK, &["out = 3"]),
-            ("(def out (if fizz -1 t))", &["out = -1"]),
+            (
+                "(def out (lift (fn [fizz t] (if fizz -1 t)) fizz t))",
+                &["out = -1"],
+            ),
             (TICK, &["out = 4"]),
             (TICK, &["out = 5"]),
-            ("(def m5 (mod t 5))", &[]),
-            ("(def buzz (eq m5 0))", &[]),
-            ("(def fb (and fizz buzz))", &[]),
-            ("(def o1 (if buzz -2 t))", &[]),
-            ("(def o2 (if fizz -1 o1))", &[]),
+            ("(def m5 (lift (fn [t] (mod t 5)) t))", &[]),
+            ("(def buzz (lift (fn [m5] (eq m5 0)) m5))", &[]),
+            (
+                "(def fb (lift (fn [fizz buzz] (and fizz buzz)) fizz buzz))",
+                &[],
+            ),
+            ("(def o1 (lift (fn [buzz t] (if buzz -2 t)) buzz t))", &[]),
+            (
+                "(def o2 (lift (fn [fizz o1] (if fizz -1 o1)) fizz o1))",
+                &[],
+            ),
             (TICK, &["out = -1"]),
             (TICK, &["out = 7"]),
             (TICK, &["out = 8"]),
             (TICK, &["out = -1"]),
             // `out` doesn't read the new bindings yet.
             (TICK, &["out = 10"]),
-            ("(def out (if fb -3 o2))", &["out = -2"]),
+            (
+                "(def out (lift (fn [fb o2] (if fb -3 o2)) fb o2))",
+                &["out = -2"],
+            ),
             (TICK, &["out = 11"]),
             (TICK, &["out = -1"]),
             (TICK, &["out = 13"]),
@@ -54,14 +66,14 @@ fn sentinel_demo(seed: Option<u64>) -> (Repl, Ticks) {
         listing(&mut repl),
         [
             "t : Int = (tick 1000)",
-            "out : Int = (if fb -3 o2)",
-            "m3 : Int = (mod t 3)",
-            "fizz : Bool = (eq m3 0)",
-            "m5 : Int = (mod t 5)",
-            "buzz : Bool = (eq m5 0)",
-            "fb : Bool = (and fizz buzz)",
-            "o1 : Int = (if buzz -2 t)",
-            "o2 : Int = (if fizz -1 o1)",
+            "out : Int = (lift (fn [fb o2] (if fb -3 o2)) fb o2)",
+            "m3 : Int = (lift (fn [t] (mod t 3)) t)",
+            "fizz : Bool = (lift (fn [m3] (eq m3 0)) m3)",
+            "m5 : Int = (lift (fn [t] (mod t 5)) t)",
+            "buzz : Bool = (lift (fn [m5] (eq m5 0)) m5)",
+            "fb : Bool = (lift (fn [fizz buzz] (and fizz buzz)) fizz buzz)",
+            "o1 : Int = (lift (fn [buzz t] (if buzz -2 t)) buzz t)",
+            "o2 : Int = (lift (fn [fizz o1] (if fizz -1 o1)) fizz o1)",
         ]
     );
     (repl, ticks)
@@ -84,13 +96,22 @@ fn the_string_demo_labels_beside_the_raw_sentinels() {
         &ticks,
         &[
             (
-                "(def out (str t))",
-                &["error: out is Int, and (str t) is Str"],
+                "(def out (lift (fn [t] (str t)) t))",
+                &["error: out is Int, and (lift (fn [t] (str t)) t) is Str"],
             ),
-            ("(def n (str t))", &[]),
-            ("(def s1 (if buzz \"Buzz\" n))", &[]),
-            ("(def s2 (if fizz \"Fizz\" s1))", &[]),
-            ("(def label (if fb \"FizzBuzz\" s2))", &[]),
+            ("(def n (lift (fn [t] (str t)) t))", &[]),
+            (
+                "(def s1 (lift (fn [buzz n] (if buzz \"Buzz\" n)) buzz n))",
+                &[],
+            ),
+            (
+                "(def s2 (lift (fn [fizz s1] (if fizz \"Fizz\" s1)) fizz s1))",
+                &[],
+            ),
+            (
+                "(def label (lift (fn [fb s2] (if fb \"FizzBuzz\" s2)) fb s2))",
+                &[],
+            ),
             ("(watch label)", &["label = 16"]),
             (TICK, &["out = 17", "label = 17"]),
             (TICK, &["out = -1", "label = Fizz"]),
@@ -111,10 +132,10 @@ fn the_string_demo_labels_beside_the_raw_sentinels() {
     assert_eq!(
         listing(&mut repl)[9..],
         [
-            "n : Str = (str t)",
-            "s1 : Str = (if buzz \"Buzz\" n)",
-            "s2 : Str = (if fizz \"Fizz\" s1)",
-            "label : Str = (if fb \"FizzBuzz\" s2)",
+            "n : Str = (lift (fn [t] (str t)) t)",
+            "s1 : Str = (lift (fn [buzz n] (if buzz \"Buzz\" n)) buzz n)",
+            "s2 : Str = (lift (fn [fizz s1] (if fizz \"Fizz\" s1)) fizz s1)",
+            "label : Str = (lift (fn [fb s2] (if fb \"FizzBuzz\" s2)) fb s2)",
         ]
     );
     assert_eq!(ticks.timers(), 1, "the timer was never restarted");
@@ -147,7 +168,7 @@ fn a_tick_is_an_input_only_its_timer_sets() {
                 &["error: t is an input, and an input cannot be redefined"],
             ),
             ("(tick u 20)", &[]),
-            ("(def sum (add t u))", &[]),
+            ("(def sum (lift (fn [t u] (add t u)) t u))", &[]),
             ("(watch sum)", &["sum = 0"]),
             // Each timer's send is a transaction of its own.
             (TICK, &["sum = 1", "sum = 2"]),
@@ -186,10 +207,22 @@ fn the_nested_demo_grows_splash_in_one_line() {
             ("(input in 1)", &[]),
             ("(tick t 1000)", &[]),
             ("(def x in)", &[]),
-            ("(def fizz (if (eq (mod x 3) 0) \"Fizz\" \"\"))", &[]),
-            ("(def buzz (if (eq (mod x 5) 0) \"Buzz\" \"\"))", &[]),
-            ("(def words (cat fizz buzz))", &[]),
-            ("(def out (if (eq words \"\") (str x) words))", &[]),
+            (
+                "(def fizz (lift (fn [x] (if (eq (mod x 3) 0) \"Fizz\" \"\")) x))",
+                &[],
+            ),
+            (
+                "(def buzz (lift (fn [x] (if (eq (mod x 5) 0) \"Buzz\" \"\")) x))",
+                &[],
+            ),
+            (
+                "(def words (lift (fn [fizz buzz] (cat fizz buzz)) fizz buzz))",
+                &[],
+            ),
+            (
+                "(def out (lift (fn [words x] (if (eq words \"\") (str x) words)) words x))",
+                &[],
+            ),
             ("(watch out)", &["out = 1"]),
             ("(set in 3)", &["out = Fizz"]),
             ("(set in 10)", &["out = Buzz"]),
@@ -203,9 +236,12 @@ fn the_nested_demo_grows_splash_in_one_line() {
             (TICK, &["out = Buzz"]),
             (TICK, &["out = Fizz"]),
             (TICK, &["out = 7"]),
-            ("(def splash (if (eq (mod x 7) 0) \"Splash\" \"\"))", &[]),
             (
-                "(def words (cat (cat fizz buzz) splash))",
+                "(def splash (lift (fn [x] (if (eq (mod x 7) 0) \"Splash\" \"\")) x))",
+                &[],
+            ),
+            (
+                "(def words (lift (fn [fizz buzz splash] (cat (cat fizz buzz) splash)) fizz buzz splash))",
                 &["out = Splash"],
             ),
             (TICK, &["out = 8"]),
@@ -235,7 +271,7 @@ fn an_unwatched_binding_prints_nothing_under_a_running_timer() {
         &ticks,
         &[
             ("(tick t 1000)", &[]),
-            ("(def u (mul t 2))", &[]),
+            ("(def u (lift (fn [t] (mul t 2)) t))", &[]),
             ("(watch t)", &["t = 0"]),
             ("(watch u)", &["u = 0"]),
             (TICK, &["t = 1", "u = 2"]),
