@@ -48,7 +48,8 @@ map:
    it prints, starts timers (`clock.rs`), and adds and removes watch listeners.
 
 The functions a lift's `fn` can call are in `registry.rs`, and `func.rs`
-evaluates a `fn`'s body. The types are the parallel enums in `ty.rs`.
+evaluates a `fn`'s body. The types are the parallel enums `Type` and
+`Value` in `ty.rs`.
 
 ### Invariants
 
@@ -65,7 +66,7 @@ it covers.
   command's construct emits join the line's on one stream through an
   `or_else`, which would drop one of two firing in the same instant. Owner:
   `split` in `interpret.rs`.
-- **A match on the parallel enums names every arm**, so a new type is a
+- **A match on `Type` or `Value` names every arm**, so a new type is a
   compile error wherever it's needed. `ty.rs` lints itself for this; elsewhere
   it's on you. Owner: `ty.rs`.
 - **Every panic in `src/` states its reason** in an
