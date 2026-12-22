@@ -143,8 +143,8 @@ const IF: Doc = Doc {
     usage: "(if c a b)",
     summary: "`a` when `c` is true, else `b`",
     detail: &[
-        "`a` when `c` is true, else `b`. Both `a` and `b` are live cells,",
-        "computed at every step: `if` picks between them, it doesn't skip one.",
+        "`a` when `c` is true, else `b`. Both `a` and `b` are computed every",
+        "time: `if` picks between their values, it doesn't skip one.",
     ],
 };
 

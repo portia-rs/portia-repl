@@ -223,6 +223,32 @@ fn a_defgraph_is_checked_for_what_it_names_and_builds_nothing() {
     );
 }
 
+/// A defgraph's body can't name a binding, so the refusal of one in a fn
+/// there says to bring it in as an argument, and doing that works.
+#[test]
+fn a_binding_in_a_fn_of_a_defgraph_has_to_come_in_as_an_argument() {
+    let mut repl = repl(&["(input x 1)", "(input z 2)"]);
+    transcript(
+        &mut repl,
+        &[
+            (
+                "(defgraph g [p] (lift (fn [a] (add a z)) p))",
+                &["error: z is a cell, and a fn sees only its parameters: \
+                     give g a parameter for it, and pass that to the lift"],
+            ),
+            // Its own parameter shares a binding's name, so only the lift
+            // is missing it.
+            (
+                "(defgraph g [p z] (lift (fn [a] (add a z)) p))",
+                &["error: z is a cell, and a fn sees only its parameters: pass z to the lift"],
+            ),
+            ("(defgraph g [p q] (lift (fn [a b] (add a b)) p q))", &[]),
+            ("(def y (g x z))", &[]),
+            ("(watch y)", &["y = 3"]),
+        ],
+    );
+}
+
 #[test]
 fn a_rejected_call_names_the_call_and_touches_nothing() {
     let mut repl = repl(&[

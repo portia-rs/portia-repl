@@ -46,7 +46,7 @@ pub(crate) fn shape(env: &Env, graph: &str, params: &[String], body: &Form) -> C
         Form::List(forms) => {
             let (function, args) = head(body, forms)?;
             let cells = if function == "lift" {
-                lift(env, args)?.cells
+                lift(env, args, Some((graph, params)))?.cells
             } else {
                 graphdef(env, function, args.len())?;
                 args
@@ -84,7 +84,8 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Type
     };
     let (function, args) = head(definition, forms)?;
     if function == "lift" {
-        let lift = lift(env, args)?;
+        // A defgraph's body passed `shape`, so its lifts can't fail here.
+        let lift = lift(env, args, None)?;
         let (types, cells) = check_all(env, lift.cells, scope)?;
         let (ty, body) = value(lift.body, &lift.params, &types)?;
         return Ok((ty, Def::Lift(Func::new(body), cells)));
@@ -137,6 +138,10 @@ fn graphdef<'e>(env: &'e Env, function: &str, count: usize) -> Checked<&'e Graph
 
 const FN_SLOT: &str = "a fn can only be a lift's function";
 
+/// The name and parameters of the defgraph whose body is being checked, or
+/// `None` outside one.
+type Graph<'a> = Option<(&'a str, &'a [String])>;
+
 /// A lift, read: its fn's parameters and body, and the cells it's over.
 struct Lift<'f> {
     params: Vec<String>,
@@ -147,8 +152,9 @@ struct Lift<'f> {
 /// Reads `(lift (fn [param ...] body) cell ...)` from its arguments, and
 /// checks what can be checked without the cells' types: one to
 /// [`MOST_CELLS`] of them, a parameter for each, and a body that passes
-/// [`value_shape`].
-fn lift<'f>(env: &Env, args: &'f [Form]) -> Checked<Lift<'f>> {
+/// [`value_shape`]. `graph` is the defgraph whose body the lift is in, if
+/// it's in one.
+fn lift<'f>(env: &Env, args: &'f [Form], graph: Graph) -> Checked<Lift<'f>> {
     let Some((function, cells)) = args.split_first() else {
         return Err("lift takes a fn and at least one cell".to_string());
     };
@@ -179,7 +185,7 @@ fn lift<'f>(env: &Env, args: &'f [Form]) -> Checked<Lift<'f>> {
             cells.len()
         ));
     }
-    value_shape(env, body, &params)?;
+    value_shape(env, body, &params, graph)?;
     Ok(Lift {
         params,
         body,
@@ -209,14 +215,22 @@ pub(crate) fn params_of(params: &Form) -> Checked<Vec<String>> {
 /// Checks what can be checked of a fn's body without its parameters'
 /// types: that it names only its parameters, and registry functions with
 /// the count of arguments each takes. A binding is a cell, and a lift or a
-/// defgraph builds cells, so none of them can be in it.
-fn value_shape(env: &Env, body: &Form, params: &[String]) -> Checked<()> {
+/// defgraph builds cells, so none of them can be in it. `graph` decides
+/// what the refusal of a cell says to do: a defgraph's body can't name a
+/// binding either, so there it has to come in as an argument.
+fn value_shape(env: &Env, body: &Form, params: &[String], graph: Graph) -> Checked<()> {
     match body {
         Form::Literal(_) => Ok(()),
         Form::Symbol(name) if params.contains(name) => Ok(()),
-        Form::Symbol(name) if env.binding(name).is_some() => Err(format!(
-            "{name} is a cell, and a fn sees only its parameters: pass {name} to the lift"
-        )),
+        Form::Symbol(name) if env.binding(name).is_some() => Err(match graph {
+            Some((graph, cells)) if !cells.contains(name) => format!(
+                "{name} is a cell, and a fn sees only its parameters: \
+                 give {graph} a parameter for it, and pass that to the lift"
+            ),
+            _ => format!(
+                "{name} is a cell, and a fn sees only its parameters: pass {name} to the lift"
+            ),
+        }),
         Form::Symbol(name) => Err(format!("the fn has no parameter named {name}")),
         Form::Vector(_) => Err(format!("{body} is not an expression")),
         Form::List(forms) => {
@@ -246,7 +260,7 @@ fn value_shape(env: &Env, body: &Form, params: &[String]) -> Checked<()> {
                 ));
             }
             args.iter()
-                .try_for_each(|arg| value_shape(env, arg, params))
+                .try_for_each(|arg| value_shape(env, arg, params, graph))
         }
     }
 }
