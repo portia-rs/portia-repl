@@ -67,9 +67,11 @@ fn a_nested_lift_costs_its_cell_and_no_binding() {
 #[test]
 fn a_nested_definition_left_behind_is_collected_whole() {
     let mut repl = Repl::new();
+    // Each definition of `b` is lifts of lifts, so a redefinition leaves
+    // inner cells behind as well as the one its binding read.
     for line in [
         "(input a 1)",
-        "(def b (lift (fn [a] (add (mul a 3) 1)) a))",
+        "(def b (lift (fn [m] (add m 1)) (lift (fn [a] (mul a 3)) a)))",
         "(def c (lift (fn [b] (mul b 2)) b))",
     ] {
         repl.run(line);
@@ -78,9 +80,9 @@ fn a_nested_definition_left_behind_is_collected_whole() {
     let nodes = repl.live_nodes();
     for i in 0..100 {
         let line = if i % 2 == 0 {
-            "(def b (lift (fn [a] (sub (neg (neg a)) 1)) a))"
+            "(def b (lift (fn [m] (sub m 1)) (lift (fn [n] (neg n)) (lift (fn [a] (neg a)) a))))"
         } else {
-            "(def b (lift (fn [a] (add (mul a 3) 1)) a))"
+            "(def b (lift (fn [m] (add m 1)) (lift (fn [a] (mul a 3)) a)))"
         };
         assert_eq!(repl.run(line).len(), 1);
     }
@@ -115,7 +117,7 @@ fn a_check_inside_a_nested_call_names_that_call_and_touches_nothing() {
                 &["error: add takes 2 arguments, not 1"],
             ),
             (
-                "(def y (lift (fn [q] (add (neg q) 1)) q))",
+                "(def y (lift (fn [n] (add n 1)) (lift (fn [q] (neg q)) q)))",
                 &["error: no binding named q"],
             ),
             (
@@ -162,15 +164,15 @@ fn the_cycle_check_sees_a_binding_named_at_any_depth() {
         &mut repl,
         &[
             (
-                "(def x (lift (fn [y] (add (mul y 2) 1)) y))",
+                "(def x (lift (fn [m] (add m 1)) (lift (fn [y] (mul y 2)) y)))",
                 &[
-                    "error: (def x (lift (fn [y] (add (mul y 2) 1)) y)) would make a cycle: x -> y -> x",
+                    "error: (def x (lift (fn [m] (add m 1)) (lift (fn [y] (mul y 2)) y))) would make a cycle: x -> y -> x",
                 ],
             ),
             (
-                "(def x (lift (fn [y] (neg (neg (neg y)))) y))",
+                "(def x (lift (fn [m] (neg m)) (lift (fn [n] (neg n)) (lift (fn [y] (neg y)) y))))",
                 &[
-                    "error: (def x (lift (fn [y] (neg (neg (neg y)))) y)) would make a cycle: x -> y -> x",
+                    "error: (def x (lift (fn [m] (neg m)) (lift (fn [n] (neg n)) (lift (fn [y] (neg y)) y)))) would make a cycle: x -> y -> x",
                 ],
             ),
         ],
