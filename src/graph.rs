@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use portia::{BuildContext, Builder, Cell, Input, Lift, Runtime, Shared, Source, Stream};
 
-use crate::env::{Binding, Change, Env, Graphdef, Kind};
+use crate::env::{Binding, Change, Defn, Env, Graphdef, Kind};
 use crate::func::Func;
 use crate::interpret::{line, split};
 use crate::route::{Key, Router};
@@ -40,16 +40,16 @@ use crate::ty::{Node, NodeType, Type, Value};
 #[derive(Debug)]
 pub enum Def {
     /// A function lifted over cells, each a definition of its own.
-    Lift(Func, Vec<Def>),
+    Lift(Lambda, Vec<Def>),
     /// A function of each of a stream's events and the values of cells: a
     /// `snapshot`, or a `map` if there are none.
-    Snapshot(Func, Box<Def>, Vec<Def>),
+    Snapshot(Lambda, Box<Def>, Vec<Def>),
     /// The events of a stream that a function of each, and of the values of
     /// cells, says to keep.
-    Filter(Func, Box<Def>, Vec<Def>),
+    Filter(Lambda, Box<Def>, Vec<Def>),
     /// The events of two streams, with a function to make one of two that
     /// are simultaneous.
-    Merge(Func, Box<Def>, Box<Def>),
+    Merge(Lambda, Box<Def>, Box<Def>),
     /// A stream held in a cell.
     Hold(Box<Def>, Initial),
     /// A `defgraph` called with arguments: each is built once, and the
@@ -63,6 +63,26 @@ pub enum Def {
     Binding(Node),
     /// A literal, to make a constant of.
     Literal(Value),
+}
+
+/// A combinator's function or a `defn`'s: its body, compiled, and the cells
+/// of the `defn`s it calls, in the order the body numbers them.
+#[derive(Debug)]
+pub struct Lambda {
+    pub func: Func,
+    pub callees: Vec<Cell<Func>>,
+}
+
+impl Lambda {
+    /// Builds the function's cell: a constant, and a lift for each callee
+    /// that links it in. So the cell steps when a callee does, and there's no
+    /// limit to how many a function has, as one lift over them all would have.
+    fn build(&self, b: &mut BuildContext) -> Cell<Func> {
+        let func = b.constant(self.func.clone());
+        self.callees
+            .iter()
+            .fold(func, |func, &callee| (func, callee).lift(b, Func::link))
+    }
 }
 
 /// Where a hold starts.
@@ -89,10 +109,11 @@ impl Initial {
 
 impl Def {
     /// Builds the definition's node: one for each combinator, or two for a
-    /// merge, its function and each literal in it, and none for a binding it
-    /// names. The nodes under the top one are plain, with no binding's switch:
-    /// nothing names them, so nothing redefines them. It borrows the
-    /// definition, which a command holds behind an `Rc`.
+    /// merge, its function, a link for each `defn` that calls, and each
+    /// literal in it, and none for a binding it names. The nodes under the
+    /// top one are plain, with no binding's switch: nothing names them, so
+    /// nothing redefines them. It borrows the definition, which a command
+    /// holds behind an `Rc`.
     pub fn build(&self, b: &mut BuildContext) -> Node {
         self.build_with(b, &[])
     }
@@ -115,7 +136,7 @@ impl Def {
     fn build_with(&self, b: &mut BuildContext, params: &[Node]) -> Node {
         match self {
             Def::Lift(func, args) => {
-                let func = b.constant(func.clone());
+                let func = func.build(b);
                 let args = build_all(b, args, params);
                 let args: Vec<_> = args.into_iter().map(Node::cell).collect();
                 Node::Cell(lift(b, func, &args))
@@ -131,7 +152,7 @@ impl Def {
                 Node::Stream(over_events(b, params, (func, stream, cells), keep))
             }
             Def::Merge(func, left, right) => {
-                let func = b.constant(func.clone());
+                let func = func.build(b);
                 let left = left.build_with(b, params).stream();
                 let right = right.build_with(b, params).stream();
                 Node::Stream(merge(b, func, left, right))
@@ -189,14 +210,14 @@ fn lift(b: &mut BuildContext, func: Cell<Func>, args: &[Cell<Value>]) -> Cell<Va
 fn over_events(
     b: &mut BuildContext,
     params: &[Node],
-    (func, stream, cells): (&Func, &Def, &[Def]),
+    (func, stream, cells): (&Lambda, &Def, &[Def]),
     fire: impl Fn(Vec<Value>, &Func) -> Option<Value> + 'static,
 ) -> Shared<Value> {
     fn gather(mut args: Vec<Value>, value: &Value) -> Vec<Value> {
         args.push(value.clone());
         args
     }
-    let func = b.constant(func.clone());
+    let func = func.build(b);
     let args = stream
         .build_with(b, params)
         .stream()
@@ -303,6 +324,15 @@ pub enum Command {
     },
     /// A defgraph, which builds nothing.
     Defgraph(Graphdef),
+    /// A named function of values.
+    Defn {
+        name: String,
+        params: Vec<String>,
+        types: Vec<Type>,
+        result: Type,
+        lambda: Lambda,
+        shown: String,
+    },
     /// A watch on a binding's node, whose listener the REPL adds.
     Watch { name: String, node: Node },
     /// The end of a watch, whose listener the REPL removes.
@@ -486,6 +516,21 @@ fn make(
             uses: uses.clone(),
         },
         Command::Defgraph(graph) => Change::Graphdef(graph.clone()),
+        Command::Defn {
+            name,
+            params,
+            types,
+            result,
+            lambda,
+            shown,
+        } => Change::Defn(Defn {
+            name: name.clone(),
+            params: params.clone(),
+            types: types.clone(),
+            result: *result,
+            func: lambda.build(b),
+            shown: shown.clone(),
+        }),
         Command::Watch { name, node } => {
             let watch = Effect::Watch {
                 name: name.clone(),

@@ -4,16 +4,17 @@
 //!
 //! There are two languages. A graph expression, which `def` binds, is a
 //! cell or a stream: a literal, a binding, a combinator (`lift`, `map`,
-//! `snapshot`, `filter` or `merge`), a `hold`, or a defgraph call. A value expression, a `fn`'s
-//! body, computes a value inside a node: a literal, a parameter, or a
-//! registry function's call. Neither reaches into the other, except through
-//! a combinator's function slot.
+//! `snapshot`, `filter` or `merge`), a `hold`, or a defgraph call. A value
+//! expression, a `fn`'s or a `defn`'s body, computes a value inside a node:
+//! a literal, a parameter, or a call of a registry function or a defn.
+//! Neither reaches into the other, except through a combinator's function
+//! slot.
 
 use std::collections::HashSet;
 
-use crate::env::{Binding, Env, Graphdef};
+use crate::env::{Binding, Defn, Env, Graphdef};
 use crate::func::{Expr, Func};
-use crate::graph::{Def, Initial};
+use crate::graph::{Def, Initial, Lambda};
 use crate::read::Form;
 use crate::registry::{self, Function};
 use crate::ty::{Node, NodeType, Type, Value};
@@ -184,8 +185,7 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Node
         let Applied { params, body, args } = applied(env, combinator, args, None)?;
         let (types, mut defs) = check_all(env, args, scope)?;
         let types = values_of(combinator, args, &types)?;
-        let (ty, expr) = value(body, &params, &types)?;
-        let func = Func::new(expr);
+        let (ty, func) = lambda(env, body, &params, &types)?;
         let gives = |wanted: Type| {
             if ty == wanted {
                 return Ok(());
@@ -288,7 +288,7 @@ fn graphdef<'e>(env: &'e Env, function: &str, count: usize) -> Checked<&'e Graph
     if function == "fn" {
         return Err(FN_SLOT.to_string());
     }
-    if registry::named(function).next().is_some() {
+    if registry::named(function).next().is_some() || env.defn(function).is_some() {
         return Err(format!(
             "{function} is a function of values, and only a fn can call it"
         ));
@@ -450,29 +450,51 @@ fn applied<'f>(
             combinator.passes(cells)
         ));
     }
-    value_shape(env, body, &params, Slot { combinator, graph })?;
+    value_shape(env, body, &params, Slot::Fn { combinator, graph })?;
     Ok(Applied { params, body, args })
 }
 
-/// Where a fn is: the combinator whose function it is, and the defgraph
-/// that's in, which decide what the refusal of a cell in its body says.
+/// Whose function a body is, which decides what the refusal of a name in it
+/// says.
 #[derive(Clone, Copy)]
-struct Slot<'a> {
-    combinator: Combinator,
-    graph: Graph<'a>,
+enum Slot<'a> {
+    /// A fn, in a combinator that may be in a defgraph.
+    Fn {
+        combinator: Combinator,
+        graph: Graph<'a>,
+    },
+    /// The defn of this name.
+    Defn(&'a str),
 }
 
 impl Slot<'_> {
-    /// Why the fn's body can't name the cell `name`, and what to do.
+    /// What to call the function.
+    fn function(self) -> String {
+        match self {
+            Slot::Fn { .. } => "the fn".to_string(),
+            Slot::Defn(name) => name.to_string(),
+        }
+    }
+
+    /// Why the body can't name the cell `name`, and what to do.
     fn refuses(self, name: &str) -> String {
+        let (combinator, graph) = match self {
+            Slot::Fn { combinator, graph } => (combinator, graph),
+            Slot::Defn(function) => {
+                return format!(
+                    "{name} is a cell, and a defn sees only its parameters: \
+                     give {function} a parameter for its value"
+                );
+            }
+        };
         // A map or a merge takes no cells, and a snapshot does.
-        let to = match self.combinator {
+        let to = match combinator {
             Combinator::Lift => "the lift",
             Combinator::Map | Combinator::Merge => "a snapshot",
             Combinator::Snapshot => "the snapshot",
             Combinator::Filter => "the filter",
         };
-        match self.graph {
+        match graph {
             // A defgraph's body can't name a binding either.
             Some((graph, cells)) if !cells.iter().any(|cell| cell == name) => format!(
                 "{name} is a cell, and a fn sees only its parameters: \
@@ -513,15 +535,19 @@ fn value_shape(env: &Env, body: &Form, params: &[String], slot: Slot) -> Checked
         Form::Literal(_) => Ok(()),
         Form::Symbol(name) if params.contains(name) => Ok(()),
         Form::Symbol(name) if env.binding(name).is_some_and(streams) => Err(format!(
-            "{name} is a stream, and a fn sees only its parameters"
+            "{name} is a stream, and {} sees only its parameters",
+            match slot {
+                Slot::Fn { .. } => "a fn",
+                Slot::Defn(_) => "a defn",
+            }
         )),
         Form::Symbol(name) if env.binding(name).is_some() => Err(slot.refuses(name)),
-        Form::Symbol(name) => Err(format!("the fn has no parameter named {name}")),
+        Form::Symbol(name) => Err(format!("{} has no parameter named {name}", slot.function())),
         Form::Vector(_) => Err(format!("{body} is not an expression")),
         Form::List(forms) => {
             let (function, args) = head(body, forms)?;
             let builds = |what: &str| {
-                format!("{what}, which builds nodes, and a fn's body only computes a value")
+                format!("{what}, which builds nodes, and a function's body only computes a value")
             };
             if function == "hold" || Combinator::named(function).is_some() {
                 return Err(builds(&format!("{function} is a graph form")));
@@ -537,9 +563,9 @@ fn value_shape(env: &Env, body: &Form, params: &[String], slot: Slot) -> Checked
             }
             let arity = registry::named(function)
                 .next()
-                .ok_or_else(|| format!("no function named {function}"))?
-                .params
-                .len();
+                .map(|f| f.params.len())
+                .or_else(|| Some(env.defn(function)?.types.len()))
+                .ok_or_else(|| format!("no function named {function}"))?;
             // The signatures of one name share an arity.
             if args.len() != arity {
                 return Err(format!(
@@ -558,63 +584,157 @@ fn streams(binding: &Binding) -> bool {
     matches!(binding.ty, NodeType::Stream(_))
 }
 
-/// Types a fn's body that passed [`value_shape`], with `types` for its
-/// parameters' types, and compiles it.
-fn value(body: &Form, params: &[String], types: &[Type]) -> Checked<(Type, Expr)> {
-    match body {
-        Form::Literal(literal) => Ok((literal.ty(), Expr::Const(literal.clone()))),
-        Form::Symbol(name) => match params.iter().position(|p| p == name) {
-            Some(i) => Ok((types[i], Expr::Arg(i))),
-            None => Err(format!("the fn has no parameter named {name}")),
-        },
-        Form::Vector(_) => Err(format!("{body} is not an expression")),
-        Form::List(forms) => {
-            let (function, args) = head(body, forms)?;
-            let mut arg_types = Vec::with_capacity(args.len());
-            let mut exprs = Vec::with_capacity(args.len());
-            for arg in args {
-                let (ty, expr) = value(arg, params, types)?;
-                arg_types.push(ty);
-                exprs.push(expr);
+/// Types a function's body that passed [`value_shape`], with `types` for
+/// its parameters' types, and compiles it.
+fn lambda(env: &Env, body: &Form, params: &[String], types: &[Type]) -> Checked<(Type, Lambda)> {
+    let mut compiler = Compiler {
+        env,
+        params,
+        types,
+        callees: Vec::new(),
+    };
+    let (ty, expr) = compiler.value(body)?;
+    let callees = compiler.callees.iter().map(|defn| defn.func).collect();
+    let func = Func::new(expr);
+    Ok((ty, Lambda { func, callees }))
+}
+
+/// What a function's body is compiled against, and the defns it has called
+/// so far, each once.
+struct Compiler<'a> {
+    env: &'a Env,
+    params: &'a [String],
+    types: &'a [Type],
+    callees: Vec<&'a Defn>,
+}
+
+impl Compiler<'_> {
+    fn value(&mut self, body: &Form) -> Checked<(Type, Expr)> {
+        match body {
+            Form::Literal(literal) => Ok((literal.ty(), Expr::Const(literal.clone()))),
+            Form::Symbol(name) => match self.params.iter().position(|p| p == name) {
+                Some(i) => Ok((self.types[i], Expr::Arg(i))),
+                None => Err(format!("no parameter named {name}")),
+            },
+            Form::Vector(_) => Err(format!("{body} is not an expression")),
+            Form::List(forms) => {
+                let (function, args) = head(body, forms)?;
+                let mut types = Vec::with_capacity(args.len());
+                let mut exprs = Vec::with_capacity(args.len());
+                for arg in args {
+                    let (ty, expr) = self.value(arg)?;
+                    types.push(ty);
+                    exprs.push(expr);
+                }
+                let Some(defn) = self.env.defn(function) else {
+                    let f = resolve(function, args, &types)?;
+                    return Ok((f.result, Expr::Apply(f.apply, exprs)));
+                };
+                takes(function, &defn.types, args, &types)?;
+                let known = self
+                    .callees
+                    .iter()
+                    .position(|known| known.name == defn.name);
+                let i = known.unwrap_or_else(|| {
+                    self.callees.push(defn);
+                    self.callees.len() - 1
+                });
+                Ok((defn.result, Expr::Call(i, exprs)))
             }
-            let f = resolve(function, args, &arg_types)?;
-            Ok((f.result, Expr::Apply(f.apply, exprs)))
         }
     }
+}
+
+/// Checks the types of `args` against the one signature `function` has. The
+/// shape has counted them.
+fn takes(function: &str, params: &[Type], args: &[Form], types: &[Type]) -> Checked<()> {
+    let differs = params.iter().zip(types).position(|(param, ty)| param != ty);
+    differs.map_or(Ok(()), |i| {
+        Err(format!(
+            "{function} takes {} as argument {}, and {} is {}",
+            params[i],
+            i + 1,
+            args[i],
+            types[i]
+        ))
+    })
 }
 
 /// The signature of `function` whose parameters are `types`, the types of
 /// `args`. Its name is in the registry, with their count for its arity.
 fn resolve(function: &str, args: &[Form], types: &[Type]) -> Checked<&'static Function> {
     let candidates: Vec<&Function> = registry::named(function).collect();
+    if let [f] = candidates.as_slice() {
+        return takes(function, f.params, args, types).map(|()| *f);
+    }
     if let Some(f) = candidates.iter().find(|f| f.params == types) {
         return Ok(f);
     }
-    Err(if let [f] = candidates.as_slice() {
-        #[expect(
-            clippy::expect_used,
-            reason = "value_shape checked the count, and the one signature didn't match, so an argument differs"
-        )]
-        let i = (0..types.len())
-            .find(|&i| f.params[i] != types[i])
-            .expect("an argument of another type");
-        format!(
-            "{function} takes {} as argument {}, and {} is {}",
-            f.params[i],
-            i + 1,
-            args[i],
-            types[i]
-        )
-    } else {
-        let takes: Vec<String> = candidates.iter().map(|f| signature(f.params)).collect();
-        let args: Vec<String> = args.iter().map(Form::to_string).collect();
-        format!(
-            "{function} takes {}, and {} is {}",
-            takes.join(" or "),
-            args.join(" "),
-            signature(types)
-        )
+    let takes: Vec<String> = candidates.iter().map(|f| signature(f.params)).collect();
+    let args: Vec<String> = args.iter().map(Form::to_string).collect();
+    Err(format!(
+        "{function} takes {}, and {} is {}",
+        takes.join(" or "),
+        args.join(" "),
+        signature(types)
+    ))
+}
+
+/// A `defn` checked: its parameters, their types, its result's, and its
+/// function.
+pub(crate) struct Signed {
+    pub params: Vec<String>,
+    pub types: Vec<Type>,
+    pub result: Type,
+    pub lambda: Lambda,
+}
+
+/// Checks a `defn`'s parameters, `[(x Int) ...]`, and its body, as a fn's is
+/// checked. Its callees are already defined, so it can't call itself.
+pub(crate) fn defn(env: &Env, name: &str, params: &Form, body: &Form) -> Checked<Signed> {
+    let (params, types) = typed_params(params)?;
+    value_shape(env, body, &params, Slot::Defn(name))?;
+    let (result, lambda) = lambda(env, body, &params, &types)?;
+    Ok(Signed {
+        params,
+        types,
+        result,
+        lambda,
     })
+}
+
+/// A vector of parameters, each a name and its type, as `(x Int)`.
+fn typed_params(params: &Form) -> Checked<(Vec<String>, Vec<Type>)> {
+    let Form::Vector(forms) = params else {
+        return Err(format!("{params} is not a vector of parameters"));
+    };
+    let mut names = Vec::with_capacity(forms.len());
+    let mut types = Vec::with_capacity(forms.len());
+    for form in forms {
+        let pair = match form {
+            Form::List(pair) => pair.as_slice(),
+            Form::Symbol(name) if identifier(name) => {
+                return Err(format!(
+                    "{name} has no type: write ({name} Int), ({name} Bool) or ({name} Str)"
+                ));
+            }
+            _ => &[],
+        };
+        let [name @ Form::Symbol(_), ty] = pair else {
+            return Err(format!(
+                "{form} is not a parameter: it's a name and a type, as (x Int)"
+            ));
+        };
+        let known = match ty {
+            Form::Symbol(ty) => Type::named(ty),
+            _ => None,
+        };
+        let ty = known
+            .ok_or_else(|| format!("{ty} is not a type: a parameter is an Int, a Bool or a Str"))?;
+        names.push(name.clone());
+        types.push(ty);
+    }
+    Ok((params_of(&Form::Vector(names))?, types))
 }
 
 /// The path from `name` back to itself, if a definition naming `uses`
@@ -681,6 +801,9 @@ pub(crate) fn fresh<'f>(env: &Env, name: &'f Form) -> Checked<&'f str> {
     if env.graphdef(name).is_some() {
         return Err(format!("{name} is a defgraph"));
     }
+    if env.defn(name).is_some() {
+        return Err(format!("{name} is a defn"));
+    }
     Ok(name)
 }
 
@@ -690,7 +813,12 @@ pub(crate) fn signature(types: &[Type]) -> String {
     format!("({})", types.join(", "))
 }
 
-/// Whether a symbol can name a binding, a defgraph or a parameter.
+/// A function's type, as `(Int, Int) -> Bool`.
+pub(crate) fn arrow(params: &[Type], result: Type) -> String {
+    format!("{} -> {result}", signature(params))
+}
+
+/// Whether a symbol can name a binding, a defgraph, a defn or a parameter.
 pub(crate) fn identifier(name: &str) -> bool {
     let mut chars = name.chars();
     chars

@@ -24,6 +24,7 @@
 //! | `(def y x)` | Bind `y` to an existing binding, or to a literal. |
 //! | `(def y (lift (fn [a] (mul a a)) x))` | Redefine `y`, of the same type and with no cycle; everything downstream follows. |
 //! | `(defgraph g [a n] (lift (fn [a n] (add (mul a n) 1)) a n))` | Name a body of graph building: `(def y (g x 2))` builds it afresh, with `x` and `2` for `a` and `n`. |
+//! | `(defn f [(a Int) (n Int)] (add (mul a n) 1))` | Name a function of values, which any `fn` or later `defn` can call. |
 //! | `(send s 5)` | Send an event to an input stream. |
 //! | `(watch y)` | Print `y = value` now and at every step of a cell, or at every event of a stream. |
 //! | `(unwatch y)` | Stop printing `y`. |

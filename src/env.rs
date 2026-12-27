@@ -1,5 +1,5 @@
-//! The namespace, held by the graph: every binding and every defgraph, and
-//! which bindings are watched.
+//! The namespace, held by the graph: every binding, every defgraph and every
+//! defn, and which bindings are watched.
 //!
 //! [`Env`] is a state, an `accumulate_mut` over what the root construct
 //! made, so collection traces through it and nothing it holds needs an
@@ -9,12 +9,13 @@ use std::collections::HashMap;
 
 use portia::{Cell, Input, Trace};
 
+use crate::func::Func;
 use crate::read::Form;
 use crate::route::Key;
-use crate::ty::{Node, NodeType, Value};
+use crate::ty::{Node, NodeType, Type, Value};
 
-/// Every binding and defgraph, in the order they were made, and the names
-/// being watched.
+/// Every binding, defgraph and defn, each in the order they were made, and
+/// the names being watched.
 #[derive(Clone, Default, Trace)]
 pub struct Env {
     /// In definition order, for `graph`.
@@ -22,6 +23,8 @@ pub struct Env {
     by_name: HashMap<String, usize>,
     /// In definition order, for `graph`.
     graphdefs: Vec<Graphdef>,
+    /// In definition order, for `graph`.
+    defns: Vec<Defn>,
     /// The watched bindings. The REPL holds their listeners.
     watching: Vec<String>,
 }
@@ -45,6 +48,16 @@ impl Env {
     /// Every defgraph, in definition order.
     pub fn graphdefs(&self) -> &[Graphdef] {
         &self.graphdefs
+    }
+
+    /// The defn called `name`.
+    pub fn defn(&self, name: &str) -> Option<&Defn> {
+        self.defns.iter().find(|defn| defn.name == name)
+    }
+
+    /// Every defn, in definition order.
+    pub fn defns(&self) -> &[Defn] {
+        &self.defns
     }
 
     /// Whether the binding called `name` is watched.
@@ -72,6 +85,7 @@ impl Env {
                 binding.uses = uses;
             }
             Change::Graphdef(graph) => self.graphdefs.push(graph),
+            Change::Defn(defn) => self.defns.push(defn),
             Change::Watch(name) => self.watching.push(name),
             Change::Unwatch(name) => self.watching.retain(|watched| *watched != name),
         }
@@ -120,10 +134,37 @@ pub struct Graphdef {
 impl Graphdef {
     /// A call with its parameters for arguments, as `(g a b)`.
     pub fn usage(&self) -> String {
-        let mut call = vec![self.name.as_str()];
-        call.extend(self.params.iter().map(String::as_str));
-        format!("({})", call.join(" "))
+        usage(&self.name, &self.params)
     }
+}
+
+/// A `defn`: a named function of values, which any `fn` or later `defn` can
+/// call.
+#[derive(Clone, Debug, Trace)]
+pub struct Defn {
+    pub name: String,
+    pub params: Vec<String>,
+    /// The parameters' types, in order.
+    pub types: Vec<Type>,
+    pub result: Type,
+    /// The function, with its own callees linked. A caller's function reads
+    /// it from here.
+    pub func: Cell<Func>,
+    /// The definition as typed, without the name, for `graph` and `help`.
+    pub shown: String,
+}
+
+impl Defn {
+    /// A call with its parameters for arguments, as `(f a b)`.
+    pub fn usage(&self) -> String {
+        usage(&self.name, &self.params)
+    }
+}
+
+fn usage(name: &str, params: &[String]) -> String {
+    let mut call = vec![name];
+    call.extend(params.iter().map(String::as_str));
+    format!("({})", call.join(" "))
 }
 
 /// What the root construct made of a command, for [`Env::apply`].
@@ -140,6 +181,8 @@ pub(crate) enum Change {
     },
     /// A new defgraph.
     Graphdef(Graphdef),
+    /// A new defn.
+    Defn(Defn),
     /// A binding now watched.
     Watch(String),
     /// A binding no longer watched.

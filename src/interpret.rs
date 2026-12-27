@@ -6,7 +6,9 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::check::{self, Checked, cycle, fresh, literal_of, lookup, params_of, shape, uses};
+use crate::check::{
+    self, Checked, arrow, cycle, fresh, literal_of, lookup, params_of, shape, uses,
+};
 use crate::env::{Env, Graphdef, Kind};
 use crate::graph::{Command, Effect};
 use crate::read::{Form, read};
@@ -152,6 +154,24 @@ fn defgraph(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step>
     })))
 }
 
+/// `(defn f [(x Int)] (add x 1))`: a name for a function of values, which a
+/// `fn` or a later `defn` can call.
+fn defn(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step> {
+    let name = fresh(env, name)?;
+    if registry::named(name).next().is_some() {
+        return Err(format!("{name} is a function in the registry"));
+    }
+    let signed = check::defn(env, name, params, body)?;
+    Ok(Step::Send(Command::Defn {
+        name: name.to_string(),
+        params: signed.params,
+        types: signed.types,
+        result: signed.result,
+        lambda: signed.lambda,
+        shown: format!("{params} {body}"),
+    }))
+}
+
 /// `(send s 5)`: an event for an input stream, routed to it by its key.
 fn send(env: &Env, name: &Form, literal: &Form) -> Checked<Step> {
     let binding = lookup(env, name)?;
@@ -191,13 +211,17 @@ fn unwatch(env: &Env, name: &Form) -> Checked<Step> {
     Ok(Step::Send(Command::Unwatch(name.clone())))
 }
 
-/// `(graph)`: every defgraph, and every binding, its type and its
-/// definition.
+/// `(graph)`: every defgraph, then every defn and every binding, with its
+/// type and its definition.
 fn graph(env: &Env) -> Step {
     let graphdefs = env.graphdefs().iter().map(|graph| graph.shown.clone());
+    let defns = env.defns().iter().map(|defn| {
+        let types = arrow(&defn.types, defn.result);
+        format!("{} : {types} = (defn {})", defn.name, defn.shown)
+    });
     let bindings = env
         .bindings()
         .iter()
         .map(|binding| format!("{} : {} = {}", binding.name, binding.ty, binding.shown));
-    Step::Say(graphdefs.chain(bindings).collect())
+    Step::Say(graphdefs.chain(defns).chain(bindings).collect())
 }
