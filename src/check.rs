@@ -185,7 +185,7 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Node
         let Applied { params, body, args } = applied(env, combinator, args, None)?;
         let (types, mut defs) = check_all(env, args, scope)?;
         let types = values_of(combinator, args, &types)?;
-        let (ty, func) = lambda(env, body, &params, &types)?;
+        let (ty, func, _) = lambda(env, body, &params, &types)?;
         let gives = |wanted: Type| {
             if ty == wanted {
                 return Ok(());
@@ -561,6 +561,11 @@ fn value_shape(env: &Env, body: &Form, params: &[String], slot: Slot) -> Checked
             if env.graphdef(function).is_some() {
                 return Err(builds(&format!("{function} is a defgraph")));
             }
+            if let Slot::Defn(name) = slot
+                && name == function
+            {
+                return Err(calls_itself(name, &[name.to_string(), name.to_string()]));
+            }
             let arity = registry::named(function)
                 .next()
                 .map(|f| f.params.len())
@@ -585,8 +590,14 @@ fn streams(binding: &Binding) -> bool {
 }
 
 /// Types a function's body that passed [`value_shape`], with `types` for
-/// its parameters' types, and compiles it.
-fn lambda(env: &Env, body: &Form, params: &[String], types: &[Type]) -> Checked<(Type, Lambda)> {
+/// its parameters' types, and compiles it. Returns its result's type, the
+/// function, and the defns it calls.
+fn lambda<'a>(
+    env: &'a Env,
+    body: &Form,
+    params: &'a [String],
+    types: &'a [Type],
+) -> Checked<(Type, Lambda, Vec<&'a Defn>)> {
     let mut compiler = Compiler {
         env,
         params,
@@ -596,7 +607,7 @@ fn lambda(env: &Env, body: &Form, params: &[String], types: &[Type]) -> Checked<
     let (ty, expr) = compiler.value(body)?;
     let callees = compiler.callees.iter().map(|defn| defn.func).collect();
     let func = Func::new(expr);
-    Ok((ty, Lambda { func, callees }))
+    Ok((ty, Lambda { func, callees }, compiler.callees))
 }
 
 /// What a function's body is compiled against, and the defns it has called
@@ -687,19 +698,28 @@ pub(crate) struct Signed {
     pub types: Vec<Type>,
     pub result: Type,
     pub lambda: Lambda,
+    /// The names of the defns it calls.
+    pub uses: Vec<String>,
 }
 
 /// Checks a `defn`'s parameters, `[(x Int) ...]`, and its body, as a fn's is
-/// checked. Its callees are already defined, so it can't call itself.
+/// checked, and that no call in it leads back to it. A cycle of functions'
+/// cells would be one no order can evaluate, like a cycle of bindings.
 pub(crate) fn defn(env: &Env, name: &str, params: &Form, body: &Form) -> Checked<Signed> {
     let (params, types) = typed_params(params)?;
     value_shape(env, body, &params, Slot::Defn(name))?;
-    let (result, lambda) = lambda(env, body, &params, &types)?;
+    let (result, lambda, callees) = lambda(env, body, &params, &types)?;
+    let uses: Vec<String> = callees.iter().map(|defn| defn.name.clone()).collect();
+    let calls = |name: &str| env.defn(name).map(|defn| defn.uses.as_slice());
+    if let Some(path) = path_back(&calls, name, &uses) {
+        return Err(calls_itself(name, &path));
+    }
     Ok(Signed {
         params,
         types,
         result,
         lambda,
+        uses,
     })
 }
 
@@ -737,16 +757,35 @@ fn typed_params(params: &Form) -> Checked<(Vec<String>, Vec<Type>)> {
     Ok((params_of(&Form::Vector(names))?, types))
 }
 
+/// Why a defn can't be what `path` shows it calling itself through.
+fn calls_itself(name: &str, path: &[String]) -> String {
+    format!("{name} can't call itself: {}", path.join(" -> "))
+}
+
 /// The path from `name` back to itself, if a definition naming `uses`
 /// would close one.
 pub(crate) fn cycle(env: &Env, name: &str, uses: &[String]) -> Option<Vec<String>> {
-    let mut path = vec![name.to_string()];
-    let mut seen = HashSet::new();
-    reaches(env, uses, name, &mut path, &mut seen).then_some(path)
+    path_back(
+        &|name| env.binding(name).map(|binding| binding.uses.as_slice()),
+        name,
+        uses,
+    )
 }
 
-fn reaches(
-    env: &Env,
+/// The path from `name`, which has `uses`, back to itself, where `uses_of`
+/// gives what each name uses.
+fn path_back<'e>(
+    uses_of: &impl Fn(&str) -> Option<&'e [String]>,
+    name: &str,
+    uses: &[String],
+) -> Option<Vec<String>> {
+    let mut path = vec![name.to_string()];
+    let mut seen = HashSet::new();
+    reaches(uses_of, uses, name, &mut path, &mut seen).then_some(path)
+}
+
+fn reaches<'e>(
+    uses_of: &impl Fn(&str) -> Option<&'e [String]>,
     from: &[String],
     target: &str,
     path: &mut Vec<String>,
@@ -760,13 +799,10 @@ fn reaches(
         if seen.insert(next.clone()) {
             #[expect(
                 clippy::expect_used,
-                reason = "a binding's uses were bindings when it was checked, and nothing drops one from Env yet"
+                reason = "a definition's uses were bound when it was checked, and nothing drops one from Env yet"
             )]
-            let uses = &env
-                .binding(next)
-                .expect("a binding uses only bindings")
-                .uses;
-            if reaches(env, uses, target, path, seen) {
+            let uses = uses_of(next).expect("a definition uses only what's bound");
+            if reaches(uses_of, uses, target, path, seen) {
                 return true;
             }
         }

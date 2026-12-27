@@ -1,5 +1,6 @@
-//! `defn`: a named function of values, which any `fn` or later `defn` can
-//! call. It's in a cell of its own, and each caller links it in.
+//! `defn`: a named function of values, which any `fn` or other `defn` can
+//! call. It's in a cell of its own, and each caller links it in, so a
+//! redefinition reaches them all and rebuilds none.
 
 mod common;
 
@@ -157,7 +158,7 @@ fn graph_and_help_show_a_defn_with_its_type() {
 }
 
 #[test]
-fn a_defn_is_a_node_and_so_is_each_call_that_links_it() {
+fn a_defn_is_five_nodes_and_each_caller_s_link_one() {
     let mut repl = Repl::new();
     let mut last = repl.live_nodes();
     let mut added = |line: &str| {
@@ -167,11 +168,11 @@ fn a_defn_is_a_node_and_so_is_each_call_that_links_it() {
         last = now;
         added
     };
-    // Its function.
-    assert_eq!(added("(defn one [] 1)"), 1);
-    assert_eq!(added("(defn two [] 2)"), 1);
+    // Its function, and a binding's four.
+    assert_eq!(added("(defn one [] 1)"), 1 + 4);
+    assert_eq!(added("(defn two [] 2)"), 1 + 4);
     // And a link to each defn it calls, however often it calls it.
-    assert_eq!(added("(defn three [] (add (one) (two)))"), 1 + 2);
+    assert_eq!(added("(defn three [] (add (one) (two)))"), 1 + 2 + 4);
     // A lift is its function and itself, and the binding is four.
     assert_eq!(
         added("(def y (lift (fn [a] (add (one) (add (one) a))) 1))"),
@@ -250,12 +251,14 @@ fn each_refusal_of_a_defn_touches_nothing() {
                 "(defn f [(a Int)] (not a))",
                 &["error: not takes Bool as argument 1, and a is Int"],
             ),
-            // It can call only what's defined, which it isn't yet.
-            ("(defn f [(a Int)] (f a))", &["error: no function named f"]),
+            // It can't call itself, or anything not defined.
+            (
+                "(defn f [(a Int)] (f a))",
+                &["error: f can't call itself: f -> f"],
+            ),
             // One namespace.
             ("(defn x [] 1)", &["error: x is already bound"]),
             ("(defn same [] 1)", &["error: same is a defgraph"]),
-            ("(defn word [] 1)", &["error: word is a defn"]),
             ("(def word 1)", &["error: word is a defn"]),
             ("(defgraph word [a] a)", &["error: word is a defn"]),
             (

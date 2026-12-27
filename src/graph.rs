@@ -20,15 +20,16 @@
 //! over its select, so a redefinition is one command: the construct builds
 //! the new definition, the hold takes it, and the switch moves to it at
 //! commit, in the transaction that also records it in `Env`. Dependents
-//! name the switch, never the definition behind it.
+//! name the switch, never the definition behind it. A defn is bound the same
+//! way, over a cell of its function.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use portia::{BuildContext, Builder, Cell, Input, Lift, Runtime, Shared, Source, Stream};
+use portia::{BuildContext, Builder, Cell, Input, Lift, Runtime, Shared, Source, Stream, Trace};
 
-use crate::env::{Binding, Change, Defn, Env, Graphdef, Kind};
+use crate::env::{Binding, Change, Defn, Env, Graphdef, Kind, Redefn};
 use crate::func::Func;
 use crate::interpret::{line, split};
 use crate::route::{Key, Router};
@@ -325,13 +326,13 @@ pub enum Command {
     /// A defgraph, which builds nothing.
     Defgraph(Graphdef),
     /// A named function of values.
-    Defn {
-        name: String,
-        params: Vec<String>,
-        types: Vec<Type>,
-        result: Type,
+    Defn(NewDefn),
+    /// A new function for the defn whose key this is, of the same type, and
+    /// what else that changes.
+    Redefn {
+        key: Key,
         lambda: Lambda,
-        shown: String,
+        change: Redefn,
     },
     /// A watch on a binding's node, whose listener the REPL adds.
     Watch { name: String, node: Node },
@@ -339,12 +340,47 @@ pub enum Command {
     Unwatch(String),
 }
 
+/// A `defn` to make.
+#[derive(Debug)]
+pub struct NewDefn {
+    pub name: String,
+    pub params: Vec<String>,
+    pub types: Vec<Type>,
+    pub result: Type,
+    pub lambda: Lambda,
+    pub shown: String,
+    pub uses: Vec<String>,
+}
+
+impl NewDefn {
+    /// Builds the defn, over a switch that its redefinitions move.
+    fn bind(&self, b: &mut BuildContext, router: &Router<Command>) -> Defn {
+        let first = self.lambda.build(b);
+        let (key, redefinitions) = router.select_fresh(b);
+        let func = switched(b, first, redefinitions, |b, command| {
+            refunction(command).build(b)
+        });
+        Defn {
+            name: self.name.clone(),
+            params: self.params.clone(),
+            types: self.types.clone(),
+            result: self.result,
+            func,
+            key,
+            shown: self.shown.clone(),
+            uses: self.uses.clone(),
+        }
+    }
+}
+
 impl Command {
-    /// The key of the binding this command is for, if it's for one that
+    /// The key of the binding or defn this command is for, if it's for one that
     /// exists.
     fn key(&self) -> Option<Key> {
         match self {
-            Command::Send { key, .. } | Command::Redefine { key, .. } => Some(*key),
+            Command::Send { key, .. }
+            | Command::Redefine { key, .. }
+            | Command::Redefn { key, .. } => Some(*key),
             _ => None,
         }
     }
@@ -516,21 +552,8 @@ fn make(
             uses: uses.clone(),
         },
         Command::Defgraph(graph) => Change::Graphdef(graph.clone()),
-        Command::Defn {
-            name,
-            params,
-            types,
-            result,
-            lambda,
-            shown,
-        } => Change::Defn(Defn {
-            name: name.clone(),
-            params: params.clone(),
-            types: types.clone(),
-            result: *result,
-            func: lambda.build(b),
-            shown: shown.clone(),
-        }),
+        Command::Defn(defn) => Change::Defn(defn.bind(b, router)),
+        Command::Redefn { change, .. } => Change::Redefn(change.clone()),
         Command::Watch { name, node } => {
             let watch = Effect::Watch {
                 name: name.clone(),
@@ -565,11 +588,9 @@ fn sent(command: Rc<Command>) -> Option<Value> {
 /// The checks gave every redefinition the binding's type.
 fn bind(b: &mut BuildContext, first: Node, redefinitions: Stream<Rc<Command>>) -> Node {
     match first {
-        Node::Cell(first) => {
-            let definitions: Stream<Cell<Value>> =
-                redefinitions.construct(b, |b, command| redefinition(&command).build(b).cell());
-            Node::Cell(definitions.hold(b, first).switch_cell(b))
-        }
+        Node::Cell(first) => Node::Cell(switched(b, first, redefinitions, |b, command| {
+            redefinition(command).build(b).cell()
+        })),
         Node::Stream(first) => {
             let definitions: Stream<Shared<Value>> =
                 redefinitions.construct(b, |b, command| redefinition(&command).build(b).stream());
@@ -577,6 +598,31 @@ fn bind(b: &mut BuildContext, first: Node, redefinitions: Stream<Rc<Command>>) -
             Node::Stream(current.share(b))
         }
     }
+}
+
+/// [`bind`], for a cell of anything: a binding's of values, or a defn's of
+/// its function.
+fn switched<T: Trace + 'static>(
+    b: &mut BuildContext,
+    first: Cell<T>,
+    redefinitions: Stream<Rc<Command>>,
+    build: fn(&mut BuildContext, &Command) -> Cell<T>,
+) -> Cell<T> {
+    let definitions: Stream<Cell<T>> =
+        redefinitions.construct(b, move |b, command| build(b, &command));
+    definitions.hold(b, first).switch_cell(b)
+}
+
+/// The function a defn's redefinition carries.
+fn refunction(command: &Command) -> &Lambda {
+    #[expect(
+        clippy::unreachable,
+        reason = "the router hands a defn only commands with its key, and only Redefn carries one"
+    )]
+    let Command::Redefn { lambda, .. } = command else {
+        unreachable!("portia-repl: the checks sent {command:?} to a defn")
+    };
+    lambda
 }
 
 /// The definition a redefinition carries.

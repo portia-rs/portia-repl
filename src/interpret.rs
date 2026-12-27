@@ -9,8 +9,8 @@ use std::time::Duration;
 use crate::check::{
     self, Checked, arrow, cycle, fresh, literal_of, lookup, params_of, shape, uses,
 };
-use crate::env::{Env, Graphdef, Kind};
-use crate::graph::{Command, Effect};
+use crate::env::{Env, Graphdef, Kind, Redefn};
+use crate::graph::{Command, Effect, NewDefn};
 use crate::read::{Form, read};
 use crate::registry;
 use crate::ty::{Type, Value};
@@ -155,21 +155,49 @@ fn defgraph(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step>
 }
 
 /// `(defn f [(x Int)] (add x 1))`: a name for a function of values, which a
-/// `fn` or a later `defn` can call.
+/// `fn` or another `defn` can call. Of an existing `defn`, a new function,
+/// which its callers follow.
 fn defn(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step> {
+    let shown = format!("{params} {body}");
+    let bound = match name {
+        Form::Symbol(name) => env.defn(name),
+        _ => None,
+    };
+    if let Some(defn) = bound {
+        let signed = check::defn(env, &defn.name, params, body)?;
+        // The type stays, since callers were checked against it.
+        if (&signed.types, signed.result) != (&defn.types, defn.result) {
+            return Err(format!(
+                "{name} is {}, and {body} makes it {}",
+                arrow(&defn.types, defn.result),
+                arrow(&signed.types, signed.result)
+            ));
+        }
+        return Ok(Step::Send(Command::Redefn {
+            key: defn.key,
+            lambda: signed.lambda,
+            change: Redefn {
+                name: defn.name.clone(),
+                params: signed.params,
+                shown,
+                uses: signed.uses,
+            },
+        }));
+    }
     let name = fresh(env, name)?;
     if registry::named(name).next().is_some() {
         return Err(format!("{name} is a function in the registry"));
     }
     let signed = check::defn(env, name, params, body)?;
-    Ok(Step::Send(Command::Defn {
+    Ok(Step::Send(Command::Defn(NewDefn {
         name: name.to_string(),
         params: signed.params,
         types: signed.types,
         result: signed.result,
         lambda: signed.lambda,
-        shown: format!("{params} {body}"),
-    }))
+        shown,
+        uses: signed.uses,
+    })))
 }
 
 /// `(send s 5)`: an event for an input stream, routed to it by its key.

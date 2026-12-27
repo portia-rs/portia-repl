@@ -86,6 +86,13 @@ impl Env {
             }
             Change::Graphdef(graph) => self.graphdefs.push(graph),
             Change::Defn(defn) => self.defns.push(defn),
+            Change::Redefn(new) => {
+                if let Some(defn) = self.defns.iter_mut().find(|defn| defn.name == new.name) {
+                    defn.params = new.params;
+                    defn.shown = new.shown;
+                    defn.uses = new.uses;
+                }
+            }
             Change::Watch(name) => self.watching.push(name),
             Change::Unwatch(name) => self.watching.retain(|watched| *watched != name),
         }
@@ -147,11 +154,15 @@ pub struct Defn {
     /// The parameters' types, in order.
     pub types: Vec<Type>,
     pub result: Type,
-    /// The function, with its own callees linked. A caller's function reads
-    /// it from here.
+    /// The function, with its own callees linked: a switch, as a binding's
+    /// node is. A caller's function reads it from here.
     pub func: Cell<Func>,
+    /// `defn` redefines it, routed by its key.
+    pub key: Key,
     /// The definition as typed, without the name, for `graph` and `help`.
     pub shown: String,
+    /// The defns the body calls, for the check that it can't reach itself.
+    pub uses: Vec<String>,
 }
 
 impl Defn {
@@ -165,6 +176,16 @@ fn usage(name: &str, params: &[String]) -> String {
     let mut call = vec![name];
     call.extend(params.iter().map(String::as_str));
     format!("({})", call.join(" "))
+}
+
+/// What a redefinition changes of the [`Defn`] called `name`, besides its
+/// function.
+#[derive(Clone, Debug)]
+pub struct Redefn {
+    pub name: String,
+    pub params: Vec<String>,
+    pub shown: String,
+    pub uses: Vec<String>,
 }
 
 /// What the root construct made of a command, for [`Env::apply`].
@@ -183,6 +204,9 @@ pub(crate) enum Change {
     Graphdef(Graphdef),
     /// A new defn.
     Defn(Defn),
+    /// A redefined defn. Its types stay, and its new function is built by its
+    /// own construct, in the same transaction.
+    Redefn(Redefn),
     /// A binding now watched.
     Watch(String),
     /// A binding no longer watched.
