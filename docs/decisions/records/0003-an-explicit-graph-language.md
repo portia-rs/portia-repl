@@ -209,8 +209,22 @@ upstream binding's switch.
 
 **Functions are `Cell<Fn>`.** A lambda's cell is constant, since nothing can
 name it yet. A `defn`'s cell is what makes redefining it reach every function
-that calls it without rebuilding any of them: a lambda that calls a `defn` is a
-lift over that `defn`'s cell.
+that calls it without rebuilding any of them: a lambda's cell links in each
+`defn` it calls with a `lift` over the two cells. One `lift` over every callee
+would stop at Portia's six cells, and a chain of them doesn't stop. It costs a
+node per callee.
+
+Because nothing is rebuilt, a `hold` fed by a caller keeps its state when the
+`defn` is redefined, with no `sample`. Redefining the binding itself is what
+needs one.
+
+**A function slot takes a `defn` or a registry function by name.** In
+`(lift word x 3 "Fizz")` the slot is the `defn`'s own cell, with no lambda in
+between, so it isn't sugar. `(merge add s t)` is closer to it, since a registry
+function has no cell and gets a constant one. It's allowed because a name that
+works there for `word` and not for `add` would be one more thing to explain.
+Function types still never enter `Type`: the slot is syntax, and nothing else
+takes a function.
 
 **`(sample c)` is c's current value, and `(default c)` is the value in c's
 initial-value slot.** A redefinition of a `hold` chooses:
@@ -245,17 +259,22 @@ enum, and a graph expression's type is a pair: a cell or a stream, and the
 `Type` it carries. A new value type is then one arm in each, not one for cells
 and one for streams. A variadic `lift` uses Portia's
 tuple `lift`, which takes 2 to 6 cells, so 5 arguments and the function cell.
-Past that, it's a balanced tree of lifts collecting into a list, applied once
-at the root.
+Past that, it would be a balanced tree of lifts collecting into a list, applied
+once at the root. That's deferred: a combinator reads at most five cells, and
+says so, until something needs more.
 
 **Functions are strongly typed, and the types flow between a function and the
 cells it's wired to.** A lambda's parameter types come from the stream or cells
 it's applied over. A `defn`'s are inferred from its body, by unification with
-no generalization. Where the body doesn't pin them, as in
-`(defn same [a b] (eq a b))`, since `eq` is defined on both `Int` and `Str`,
-it's an error asking for an annotation. A slot's type is fixed when the node is
-built, so anything later put in it is checked against that type, as
-redefinition is today.
+no generalization. Where the body doesn't pin them, as in `(defn same [a b] (eq
+a b))`, since `eq` is defined on both `Int` and `Str`, it's an error asking for
+an annotation, which is `(defn same [(a Int) b] …)`: the parameter's name and
+then its type, as in `(input x Int)`, on as many parameters as need it. Callers
+are checked against a `defn`'s type, so a redefinition keeps it. Its new body
+is checked against the types it had, and needs no annotation even if it
+wouldn't decide them alone. A slot's type is fixed when the node is built, so
+anything later put in it is checked against that type, as redefinition is
+today.
 
 **No recursion among `defn`s.** A `defn` that calls itself, directly or through
 others, would be a cycle of function cells. It's refused, like a cyclic
