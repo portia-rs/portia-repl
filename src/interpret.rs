@@ -6,9 +6,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::check::{
-    Checked, Scope, check, cycle, fresh, literal_of, lookup, params_of, shape, uses,
-};
+use crate::check::{self, Checked, cycle, fresh, literal_of, lookup, params_of, shape, uses};
 use crate::env::{Binding, Env, Graphdef, Kind};
 use crate::graph::{Command, Effect};
 use crate::read::{Form, read};
@@ -85,7 +83,7 @@ fn tick(env: &Env, name: &Form, period: &Form) -> Checked<Step> {
     }))
 }
 
-/// `(def y (lift (fn [a] (f a)) x))` or `(def y x)`, of a new name or an
+/// `(def y (lift (fn [a] (f a)) x))`, `(def c (hold s 0))` or `(def y x)`, of a new name or an
 /// existing one.
 fn def(env: &Env, name: &Form, definition: &Form) -> Checked<Step> {
     let shown = definition.to_string();
@@ -95,7 +93,7 @@ fn def(env: &Env, name: &Form, definition: &Form) -> Checked<Step> {
     };
     let Some(binding) = bound else {
         let name = fresh(env, name)?.to_string();
-        let (ty, def) = check(env, definition, Scope::Top)?;
+        let (ty, def) = check::definition(env, definition)?;
         let uses = uses(definition);
         return Ok(Step::Send(Command::Define {
             name,
@@ -111,7 +109,7 @@ fn def(env: &Env, name: &Form, definition: &Form) -> Checked<Step> {
         ));
     };
     let (name, ty) = (binding.name.clone(), binding.ty);
-    let (new_ty, def) = check(env, definition, Scope::Top)?;
+    let (new_ty, def) = check::definition(env, definition)?;
     let uses = uses(definition);
     // 3: no cycle, through the definitions the bindings have now.
     if let Some(cycle) = cycle(env, &name, &uses) {

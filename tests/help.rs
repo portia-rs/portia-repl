@@ -22,8 +22,9 @@ const COMMANDS: [&str; 10] = [
     "(help topic)                       this help",
 ];
 
-const FNS: [&str; 19] = [
+const FNS: [&str; 20] = [
     "(lift (fn [param ...] expr) cell ...)   a cell of `expr`, over the values of the cells",
+    "(hold stream literal)                   a cell of the stream's latest event, starting at `literal`",
     "(fn [param ...] expr)                   a function of values, in a lift's function slot",
     "",
     "(add a b)    (Int, Int) -> Int         `a` + `b`, wrapping on overflow",
@@ -50,7 +51,7 @@ fn a_bare_help_lists_the_topics() {
         Repl::new().run("(help)"),
         [
             "(help commands)   every command, one line each",
-            "(help fns)        lift and fn, every function, and your defgraphs",
+            "(help fns)        lift, hold and fn, every function, and your defgraphs",
             "(help all)        both lists",
             "(help name)       one command or function in detail",
         ]
@@ -93,9 +94,9 @@ fn help_shows_a_command_in_detail() {
             "(def name expr)",
             "",
             "Binds `name` to `expr`. `expr` can be a literal, a binding's name, a",
-            "`lift`, or a defgraph's call `(g arg ...)`, whose arguments are",
-            "expressions too. Each lift and literal builds a cell, and only `name`",
-            "is a binding.",
+            "`lift`, a `hold`, or a defgraph's call `(g arg ...)`, whose arguments",
+            "are expressions too. Each lift and literal builds a cell, and only",
+            "`name` is a binding.",
             "",
             "Redefining a name swaps its definition in place, under anything",
             "running, and everything downstream follows. The type must stay the",
@@ -157,8 +158,8 @@ fn every_command_and_function_has_help_that_starts_with_its_usage() {
         .chain(fns.iter().filter(|line| line.starts_with('(')))
         .map(|line| line.split("   ").next().unwrap().to_string())
         .collect::<Vec<_>>();
-    // Ten commands, two forms, and fourteen names in the registry.
-    assert_eq!(usages.len(), 10 + 2 + 14);
+    // Ten commands, three forms, and fourteen names in the registry.
+    assert_eq!(usages.len(), 10 + 3 + 14);
     for usage in usages {
         let name = usage[1..].split([' ', ')']).next().unwrap();
         let detail = repl.run(&format!("(help {name})"));
@@ -190,7 +191,7 @@ fn the_commands_and_the_topics_are_reserved_and_parameters_may_use_them() {
     ];
     for (words, what) in [
         (&commands[..], "a command"),
-        (&["lift", "fn"][..], "a form"),
+        (&["lift", "hold", "fn"][..], "a form"),
         (&["commands", "fns", "all"][..], "a help topic"),
     ] {
         for word in words {

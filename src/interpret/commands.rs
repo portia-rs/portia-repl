@@ -97,9 +97,9 @@ const COMMANDS: &[Spec] = &[
         summary: "bind `name` to an expression, or rebind it",
         detail: &[
             "Binds `name` to `expr`. `expr` can be a literal, a binding's name, a",
-            "`lift`, or a defgraph's call `(g arg ...)`, whose arguments are",
-            "expressions too. Each lift and literal builds a cell, and only `name`",
-            "is a binding.",
+            "`lift`, a `hold`, or a defgraph's call `(g arg ...)`, whose arguments",
+            "are expressions too. Each lift and literal builds a cell, and only",
+            "`name` is a binding.",
             "",
             "Redefining a name swaps its definition in place, under anything",
             "running, and everything downstream follows. The type must stay the",
@@ -208,6 +208,19 @@ const FORMS: &[Syntax] = &[
         ],
     },
     Syntax {
+        name: "hold",
+        usage: "(hold stream literal)",
+        summary: "a cell of the stream's latest event, starting at `literal`",
+        detail: &[
+            "A cell that starts at `literal` and steps to each event of `stream`,",
+            "which carries values of the same type. A hold keeps state, so it can",
+            "only be the whole of a `def`, never part of another expression.",
+            "Redefining it starts it again.",
+            "",
+            "    (def n (hold clicks 0))",
+        ],
+    },
+    Syntax {
         name: "fn",
         usage: "(fn [param ...] expr)",
         summary: "a function of values, in a lift's function slot",
@@ -229,7 +242,7 @@ const INDEX: [[&str; 2]; 4] = [
     ["(help commands)", "every command, one line each"],
     [
         "(help fns)",
-        "lift and fn, every function, and your defgraphs",
+        "lift, hold and fn, every function, and your defgraphs",
     ],
     ["(help all)", "both lists"],
     ["(help name)", "one command or function in detail"],

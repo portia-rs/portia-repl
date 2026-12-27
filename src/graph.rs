@@ -36,11 +36,13 @@ use crate::ty::{Node, NodeType, Type, Value};
 
 /// What a `def` asks the graph to build: a tree whose leaves are bindings,
 /// literals and parameters, and whose inner nodes are lifts and `defgraph`
-/// calls.
+/// calls. A hold can only be the root.
 #[derive(Debug)]
 pub enum Def {
     /// A function lifted over cells, each a definition of its own.
     Lift(Func, Vec<Def>),
+    /// A stream held in a cell, which starts at the value.
+    Hold(Box<Def>, Value),
     /// A `defgraph` called with arguments: each is built once, and the
     /// body's [`Param`](Def::Param)s share it.
     Call(Vec<Def>, Box<Def>),
@@ -62,6 +64,17 @@ impl Def {
         self.build_with(b, &[])
     }
 
+    /// The definition's initial-value slot, if it's a hold: a cell that keeps
+    /// the value the hold started at. The root construct makes it, apart from
+    /// the hold, because it's what tells [`Env`], and a redefinition's hold
+    /// is built in the binding's own construct.
+    fn slot(&self, b: &mut BuildContext) -> Option<Cell<Value>> {
+        match self {
+            Def::Hold(_, initial) => Some(b.constant(initial.clone())),
+            _ => None,
+        }
+    }
+
     /// [`build`](Def::build), inside a call whose arguments are `params`.
     fn build_with(&self, b: &mut BuildContext, params: &[Node]) -> Node {
         match self {
@@ -70,6 +83,10 @@ impl Def {
                 let args = build_all(b, args, params);
                 let args: Vec<_> = args.into_iter().map(Node::cell).collect();
                 Node::Cell(lift(b, func, &args))
+            }
+            Def::Hold(stream, initial) => {
+                let stream = stream.build_with(b, params).stream();
+                Node::Cell(stream.hold(b, initial.clone()))
             }
             Def::Call(args, body) => {
                 let args = build_all(b, args, params);
@@ -266,6 +283,7 @@ fn make(
         ty,
         node,
         kind,
+        initial: None,
         shown: shown.clone(),
         uses,
     };
@@ -312,20 +330,22 @@ fn make(
             let first = def.build(b);
             let (key, redefinitions) = router.select_fresh(b);
             let node = bind(b, first, redefinitions);
-            Change::Bind(binding(
-                name,
-                *ty,
-                node,
-                Kind::Defined(key),
-                shown,
-                uses.clone(),
-            ))
+            let initial = def.slot(b);
+            Change::Bind(Binding {
+                initial,
+                ..binding(name, *ty, node, Kind::Defined(key), shown, uses.clone())
+            })
         }
         Command::Set { .. } => return (None, None),
         Command::Redefine {
-            name, shown, uses, ..
+            name,
+            def,
+            shown,
+            uses,
+            ..
         } => Change::Describe {
             name: name.clone(),
+            initial: def.slot(b),
             shown: shown.clone(),
             uses: uses.clone(),
         },

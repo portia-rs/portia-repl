@@ -3,10 +3,10 @@
 //! of the [`Env`] it checks against, and of nothing else.
 //!
 //! There are two languages. A graph expression, which `def` binds, is a
-//! cell or a stream: a literal, a binding, a `lift`, or a defgraph call. A
-//! value expression, a `fn`'s body, computes a value inside a lift: a
-//! literal, a parameter, or a registry function's call. Neither reaches
-//! into the other, except through a lift's function slot.
+//! cell or a stream: a literal, a binding, a `lift`, a `hold`, or a
+//! defgraph call. A value expression, a `fn`'s body, computes a value
+//! inside a lift: a literal, a parameter, or a registry function's call.
+//! Neither reaches into the other, except through a lift's function slot.
 
 use std::collections::HashSet;
 
@@ -45,7 +45,9 @@ pub(crate) fn shape(env: &Env, graph: &str, params: &[String], body: &Form) -> C
         Form::Vector(_) => Err(format!("{body} is not an expression")),
         Form::List(forms) => {
             let (function, args) = head(body, forms)?;
-            let cells = if function == "lift" {
+            let cells = if function == "hold" {
+                return Err(HOLD_BINDS.to_string());
+            } else if function == "lift" {
                 lift(env, args, Some((graph, params)))?.cells
             } else {
                 graphdef(env, function, args.len())?;
@@ -58,7 +60,44 @@ pub(crate) fn shape(env: &Env, graph: &str, params: &[String], body: &Form) -> C
     }
 }
 
-/// Checks a definition against the namespace and the registry, before
+/// Checks what a `def` binds: a hold, which can only be the whole
+/// definition, or what [`check`] takes.
+pub(crate) fn definition(env: &Env, form: &Form) -> Checked<(NodeType, Def)> {
+    let Form::List(forms) = form else {
+        return check(env, form, Scope::Top);
+    };
+    let (function, args) = head(form, forms)?;
+    if function != "hold" {
+        return check(env, form, Scope::Top);
+    }
+    let [stream, initial] = args else {
+        return Err("hold takes a stream and an initial value".to_string());
+    };
+    let (ty, def) = check(env, stream, Scope::Top)?;
+    let NodeType::Stream(value) = ty else {
+        return Err(format!("{stream} is a cell, and a hold takes a stream"));
+    };
+    let Form::Literal(initial) = initial else {
+        return Err(format!(
+            "{initial} is not a literal, and a hold starts at one"
+        ));
+    };
+    if initial.ty() != value {
+        return Err(format!(
+            "{stream} is {ty}, and {initial} is {}",
+            initial.ty()
+        ));
+    }
+    let hold = Def::Hold(Box::new(def), initial.clone());
+    Ok((NodeType::Cell(value), hold))
+}
+
+/// Why a hold can't be inside another definition: rebuilding that would
+/// reset it, with no name to carry its state by.
+const HOLD_BINDS: &str =
+    "a hold keeps state, so it has to be a binding of its own: def it, and use its name here";
+
+/// Checks an expression against the namespace and the registry, before
 /// anything touches the graph: a literal, a name, a lift, or a defgraph's
 /// call. A lift's cells check, and its fn's body checks over their types,
 /// for one of the signatures of each function it calls. A defgraph's body
@@ -92,6 +131,9 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Node
         let types = values_of(lift.cells, &types)?;
         let (ty, body) = value(lift.body, &lift.params, &types)?;
         return Ok((NodeType::Cell(ty), Def::Lift(Func::new(body), cells)));
+    }
+    if function == "hold" {
+        return Err(HOLD_BINDS.to_string());
     }
     let graph = graphdef(env, function, args.len())?;
     let (types, checked) = check_all(env, args, scope)?;
@@ -257,8 +299,8 @@ fn value_shape(env: &Env, body: &Form, params: &[String], graph: Graph) -> Check
             let builds = |what: &str| {
                 format!("{what}, which builds cells, and a fn's body only computes a value")
             };
-            if function == "lift" {
-                return Err(builds("lift is a graph form"));
+            if function == "lift" || function == "hold" {
+                return Err(builds(&format!("{function} is a graph form")));
             }
             if function == "fn" {
                 return Err(FN_SLOT.to_string());
