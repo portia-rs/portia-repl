@@ -47,12 +47,12 @@ what's switched -- is the one part that every later command builds on.
 
 The experiment
 [`0003-an-explicit-graph-language`](../experiments/src/bin/0003-an-explicit-graph-language/main.rs)
-has two parts, and each is quoted below. From the repository root, both run
-with
+has three parts, and each is quoted below. From the repository root, all three
+run with
 `cargo run --release -p adr-research --bin 0003-an-explicit-graph-language`,
-and `-- node-cost` or `-- rebuild` after it runs one. Both were run
-2026-12-20 against `portia 0.0.1`, with rustc 1.100.1 (20ddd0171 2026-11-25),
-on an AMD Ryzen 9 5950X.
+and `-- node-cost`, `-- rebuild` or `-- loops` after it runs one. The first two
+were run 2026-12-20 and `loops` 2026-12-27, against `portia 0.0.1`, with rustc
+1.100.1 (20ddd0171 2026-11-25), on an AMD Ryzen 9 5950X.
 
 **Most of the time is in the nodes, not in what they run.**
 [`node_cost`](../experiments/src/bin/0003-an-explicit-graph-language/node_cost.rs)
@@ -125,17 +125,39 @@ loses one simultaneous event, from opposite sides. Neither is lossless, so
 it's a choice of when an edit takes effect, not a capability one has and the
 other lacks.
 
+**A `hold` can read itself, through a `snapshot`.**
+[`loops`](../experiments/src/bin/0003-an-explicit-graph-language/loops.rs)
+builds bindings the way the REPL does, and closes a loop two ways. In the first,
+`c` is `(hold (snapshot (fn [e c] (add e c)) s c) 0)`, which names itself, and
+is then redefined to subtract, starting from `(sample c)`. In the second, `c`
+holds `s`, `t` snapshots `c`, and `c` is redefined to hold `t`.
+
+```text
+c names itself, then is redefined: agree
+  seen          [0, 1, 3, 6, 6, 5, 3]
+  called for    [0, 1, 3, 6, 6, 5, 3]
+a redefinition closes the loop through t: agree
+  seen          [0, 5, 5, 6, 8]
+  called for    [0, 5, 5, 6, 8]
+```
+
+A `snapshot` reads its cell's value from the start of the transaction, so
+nothing in the loop waits on itself. The loop goes through the binding's
+switch, and survives a redefinition of either kind.
+
 ## Decision
 
 **The language describes Portia's graph, and nothing is implicit.** Graph
 expressions make nodes and value expressions run inside them. `map`, `lift`,
-`filter`, `snapshot`, `hold`, `accumulate` and `merge` are written out.
+`filter`, `snapshot`, `hold` and `merge` are written out.
 `(def y (add x 1))` is no longer a `lift`; it's a type error, since `add` is a
 value function and `x` is a cell. It's written `(def y (lift (fn [a] (add a 1)) x))`.
 
 **Inputs are streams, with their type written out.** `(input x Int)`. A stream
 has no current value, so there's no literal to give the type. A cell comes from
-`hold`: `(def c (hold x 0))`. `(send x 5)` sends an event; it was `set`, which
+`hold`: `(def c (hold x 0))`. The initial value is a literal, `(sample d)` or
+`(default d)`, and no other expression, since a cell there would read as
+something the `hold` follows. `(send x 5)` sends an event; it was `set`, which
 no longer says what it does, since nothing is set. `(watch s)` on a stream
 prints only when it fires, with nothing to print now.
 
@@ -154,6 +176,25 @@ it is an error, since it's a cell; it's passed as an argument instead. **`defn` 
 `(defn word [x n w] (if (eq (mod x n) 0) w ""))`. `defgraph` stays, for a body
 of graph building.
 
+**A form that others can build is left out.** `accumulate` is a `hold` over a
+`snapshot` of itself, so the language has no `accumulate`. The same goes for
+the rest:
+
+| Left out | Written as |
+| --- | --- |
+| `accumulate` | `(def c (hold (snapshot (fn [e c] …) s c) 0))` |
+| `scan` | the same `hold`, and a second `snapshot` for what it emits |
+| `or_else` | `(merge (fn [a b] a) s t)` |
+| `gate` | `(filter (fn [e open] open) s g)` |
+| `once` | a `hold` of a flag, and a `filter` that reads it |
+
+`snapshot` and `filter` take cells after their stream, as many as `lift` does,
+and pass their values to the function after the event. For `filter` that isn't
+only convenience: with no pairs in the language, a filter that saw only the
+event couldn't be made to depend on a cell, so neither `gate` nor `once` could
+be built. `map` is the exception. It's a `snapshot` of no cells, and it stays,
+because that's an odd way to write the most common combinator there is.
+
 **Every slot of a node is a cell.** A node's function slot and its initial-value
 slot are cells, named or not. The user doesn't name them because they didn't
 create them explicitly, but they exist so the value survives the build, and so
@@ -166,7 +207,7 @@ that calls it without rebuilding any of them: a lambda that calls a `defn` is a
 lift over that `defn`'s cell.
 
 **`(sample c)` is c's current value, and `(default c)` is the value in c's
-initial-value slot.** A redefinition of a `hold` or an `accumulate` chooses:
+initial-value slot.** A redefinition of a `hold` chooses:
 
 ```text
 (def c (hold s (sample c)))   ; keep its state
@@ -183,11 +224,20 @@ a type error.
 **`sample` is a read, not an edge.** `(def c (hold s (sample c)))` names c in
 its own redefinition, and the cycle check lets it through.
 
+**A `snapshot`'s or a `filter`'s cell is a read too.** They take the cell's
+value from the start of the transaction, so the cycle check doesn't follow them
+to their cells. That's what makes a loop legal, and it's the only way to make
+one: a loop has to get from a cell back to a stream, and only these do that. A
+`hold` can name itself in its first definition, since its initial value gives
+its type. A `lift` that names itself is still a cycle.
+
 **Values are erased inside the graph and typed outside it.** Cells and streams
 carry a `Value` enum, and the checker types every expression statically. A
 function is a tree-walked closure over `&[Value]`. `Node`'s per-type arms
-collapse into a cell or a stream of `Value`. `Type` stays a parallel enum, and
-grows a stream and a cell of each value type. A variadic `lift` uses Portia's
+collapse into a cell or a stream of `Value`. `Type` stays `Value`'s parallel
+enum, and a graph expression's type is a pair: a cell or a stream, and the
+`Type` it carries. A new value type is then one arm in each, not one for cells
+and one for streams. A variadic `lift` uses Portia's
 tuple `lift`, which takes 2 to 6 cells, so 5 arguments and the function cell.
 Past that, it's a balanced tree of lifts collecting into a list, applied once
 at the root.
@@ -249,10 +299,10 @@ What it costs:
   bug, and it poisons the runtime, as `Node::int()`'s does now. The walker
   states its reason, as every panic in `src/` does. Registry functions stay
   total.
-- **A slot cell is a node.** Every `hold`, `accumulate` and combinator pays one
-  for its function and one for an initial value, constant though most of them
-  are. It's what makes the parts addressable without names, so it's the price
-  of the decision rather than overhead to trim.
+- **A slot cell is a node.** A combinator pays one for its function and a
+  `hold` one for its initial value, constant though most of them are. It's what
+  makes the parts addressable without names, so it's the price of the decision
+  rather than overhead to trim.
 - **A rebuild steps to an equal value.** A watch on a binding redefined with
   `(sample c)` prints its value again. A `calm` on every binding would hide it,
   at a node each. Not worth it until it bothers someone.
@@ -263,18 +313,18 @@ What it costs:
   slots become editable, editing a running `hold`'s initial value changes what
   `default` returns, not the hold. That's Portia's semantics, and an editor
   will have to show the difference, or it will look broken.
-- **`scan` and `once` don't fit the rebuild yet.** Their state isn't their
-  value: `scan` keeps a state apart from what it emits, and `once` a flag. So
-  `sample` can't carry it, and a rebuild loses it. They're decided when they're
-  implemented: left out, given a state cell, or the one place a slot gets a
-  switch.
+- **Derived state has a name.** A `scan`'s state or a `once`'s flag isn't what
+  it emits, so if they were forms, `sample` couldn't carry their state and a
+  rebuild would lose it. Built from a `hold`, the state is a binding, and
+  `sample` carries it like any other. The user writes two bindings for them
+  instead of one.
 
 **The order:**
 
 1. Erased `Value`, `Cell<Fn>`, and explicit `lift` with lambdas, over today's
    cell-only types.
-2. Streams: `input` as a stream, `hold`, `map`, `filter`, `snapshot`, `merge`,
-   `sample` and `default`.
+2. Streams: `input` as a stream, `hold`, `sample` and `default`, `map`,
+   `snapshot`, `filter`, `merge`, and loops through a `hold`.
 3. `defn`, with inferred parameters.
 
 ## Alternatives considered
@@ -297,6 +347,13 @@ which only works if there's a slot for it.
 it would mean deciding what `(add s 1)` means for a stream, and taking that
 back once `map` is explicit. The split between the two languages is what
 everything else stands on.
+
+**`accumulate`, `scan`, `gate` and `once` as forms.** Each is shorter than what
+builds it, and Portia has all four. But each is one more thing to check, to
+document and to draw, for no graph the others can't describe, and `scan` and
+`once` would hide state where `sample` can't reach it. If writing them out gets
+tiresome, that's an argument for a `defgraph` that can hold state, not for more
+forms.
 
 **Lambdas as values.** A function you can pass, store in a binding, and return
 puts function types in `Type`, and makes the type system higher-order. Nothing
