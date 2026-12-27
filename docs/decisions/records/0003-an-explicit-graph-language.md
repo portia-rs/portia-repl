@@ -161,6 +161,12 @@ something the `hold` follows. `(send x 5)` sends an event; it was `set`, which
 no longer says what it does, since nothing is set. `(watch s)` on a stream
 prints only when it fires, with nothing to print now.
 
+**A tick is an input, so it's a stream too.** `(tick t 1000)` fires 1, 2, 3,
+and `(hold t 0)` is a cell of the count. A stream has no count to hand over, so
+a hold made while the timer is running starts from its own initial value, not
+from where the timer has got to. Holding the tick from the start is how to keep
+the count.
+
 **Lambdas are syntax in a combinator's function slot**, not values:
 `(map (fn [x] (mul x 2)) s)`. Function types never enter `Type`, so the type
 system stays first-order.
@@ -303,6 +309,14 @@ What it costs:
   `hold` one for its initial value, constant though most of them are. It's what
   makes the parts addressable without names, so it's the price of the decision
   rather than overhead to trim.
+- **Streams cost a node more in two places.** A cell's binding is four nodes
+  besides its definition, and a stream's is five: Portia's `switch_stream`
+  gives a stream with one consumer, so the switch has to be shared before
+  several definitions can read it. And a `lift`, `map`, `snapshot` or `filter`
+  is two nodes with its function's cell, however many cells it reads, where a
+  `merge` is three. Portia's `merge` can't read a cell, so it only pairs the
+  events that are simultaneous, and a second node applies the function. The
+  node-count tests assert all of these.
 - **A rebuild steps to an equal value.** A watch on a binding redefined with
   `(sample c)` prints its value again. A `calm` on every binding would hide it,
   at a node each. Not worth it until it bothers someone.
