@@ -150,7 +150,9 @@ fn a_redefinition_keeps_the_types_it_does_not_write() {
             ("(defn same [a b] true)", &["y = true"]),
             (
                 "(defn same [(a Str) b] true)",
-                &["error: same is (Int, Int) -> Bool, and true makes it (Str, Int) -> Bool"],
+                &[
+                    "error: same is (Int, Int) -> Bool, and y calls it, so it can't become (Str, Int) -> Bool",
+                ],
             ),
             (
                 "(defn same [a b] (not a))",
@@ -158,7 +160,9 @@ fn a_redefinition_keeps_the_types_it_does_not_write() {
             ),
             (
                 "(defn same [a b c] (eq a b))",
-                &["error: same takes 2 parameters, and a redefinition can't make that 3"],
+                &[
+                    "error: same takes 2 parameters, and y calls it, so a redefinition can't make that 3",
+                ],
             ),
         ],
     );

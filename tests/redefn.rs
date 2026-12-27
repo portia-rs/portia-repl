@@ -140,15 +140,17 @@ fn each_refusal_of_a_redefinition_touches_nothing() {
             // Its callers were checked against its type.
             (
                 "(defn up [(a Str)] 1)",
-                &["error: up is (Int) -> Int, and 1 makes it (Str) -> Int"],
+                &["error: up is (Int) -> Int, and y calls it, so it can't become (Str) -> Int"],
             ),
             (
                 "(defn up [] 1)",
-                &["error: up takes 1 parameter, and a redefinition can't make that 0"],
+                &[
+                    "error: up takes 1 parameter, and y calls it, so a redefinition can't make that 0",
+                ],
             ),
             (
                 "(defn up [(a Int)] (str a))",
-                &["error: up is (Int) -> Int, and (str a) makes it (Int) -> Str"],
+                &["error: up is (Int) -> Int, and y calls it, so it can't become (Int) -> Str"],
             ),
             // No recursion, however far round.
             (
@@ -173,4 +175,89 @@ fn each_refusal_of_a_redefinition_touches_nothing() {
     assert_eq!(listing(&mut repl), before);
     assert_eq!(repl.live_nodes(), nodes);
     transcript(&mut repl, &[("(defn one [] 2)", &["y = 13"])]);
+}
+
+#[test]
+fn a_defn_nothing_calls_can_change_its_type() {
+    let mut repl = Repl::new();
+    transcript(
+        &mut repl,
+        &[
+            ("(defn f [a] (add a 1))", &[]),
+            ("(defn f [a] (cat a \"!\"))", &[]),
+            ("(defn f [a b] (gt a b))", &[]),
+            // What the body leaves open stays as it was, and decides the rest.
+            ("(defn f [a b] (eq b a))", &[]),
+            ("(defn f [a b] (not b))", &[]),
+            // Unless it can't be: `b` was a Bool.
+            (
+                "(defn f [a b] (if a b b))",
+                &[
+                    "error: nothing in the body decides the type of b: write it as (b Int) or (b Str)",
+                ],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn whatever_calls_a_defn_fixes_its_type() {
+    // In a fn, by name, in a cell that's only read, and nested in either.
+    for caller in [
+        "(def y (lift (fn [a] (f a)) x))",
+        "(def y (lift f x))",
+        "(def y (map f s))",
+        "(def y (snapshot add s (lift f x)))",
+        "(def y (hold (snapshot (fn [e a] (add e a)) s (lift (fn [a] (f a)) x)) 0))",
+        "(def y (same (lift f x)))",
+        "(defn y [a] (add 1 (f a)))",
+        "(defgraph y [a] (lift f a))",
+        "(defgraph y [a] (lift (fn [a] (not (eq (f a) 0))) a))",
+    ] {
+        let mut repl = Repl::new();
+        for line in [
+            "(input s Int)",
+            "(def x (hold s 1))",
+            "(defgraph same [a] a)",
+            "(defn f [a] (add a 1))",
+            caller,
+        ] {
+            assert_eq!(repl.run(line), Vec::<String>::new(), "`{line}` printed");
+        }
+        assert_eq!(
+            repl.run("(defn f [a] (str a))"),
+            ["error: f is (Int) -> Int, and y calls it, so it can't become (Int) -> Str"],
+            "{caller}"
+        );
+    }
+}
+
+#[test]
+fn a_type_is_free_again_when_its_last_caller_goes() {
+    let mut repl = Repl::new();
+    transcript(
+        &mut repl,
+        &[
+            ("(defn f [a] (add a 1))", &[]),
+            ("(defn g [a] (f a))", &[]),
+            ("(def y (lift f 1))", &[]),
+            ("(def y 2)", &[]),
+            (
+                "(defn f [a] (cat a \"!\"))",
+                &["error: cat takes Str as argument 1, and a is Int"],
+            ),
+            ("(defn g [a] (add a 2))", &[]),
+            ("(defn f [a] (cat a \"!\"))", &[]),
+            // And what calls it next is checked against the new one.
+            (
+                "(def y (lift f 1))",
+                &["error: f takes Str as argument 1, and 1 is Int"],
+            ),
+            ("(def z (lift f \"hi\"))", &[]),
+            ("(watch z)", &["z = hi!"]),
+        ],
+    );
+    assert!(
+        listing(&mut repl).contains(&"f : (Str) -> Str = (defn [a] (cat a \"!\"))".to_string())
+    );
 }

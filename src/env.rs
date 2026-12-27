@@ -60,6 +60,26 @@ impl Env {
         &self.defns
     }
 
+    /// What calls the defn called `name`, if anything does: a defn, a
+    /// binding, or a defgraph, whose calls are in whatever it builds.
+    pub fn caller(&self, name: &str) -> Option<&str> {
+        let calls = |calls: &[String]| calls.iter().any(|call| call == name);
+        let defns = self.defns.iter().map(|defn| (&defn.name, &defn.uses));
+        let bindings = self
+            .bindings
+            .iter()
+            .map(|binding| (&binding.name, &binding.calls));
+        let graphdefs = self
+            .graphdefs
+            .iter()
+            .map(|graph| (&graph.name, &graph.calls));
+        defns
+            .chain(bindings)
+            .chain(graphdefs)
+            .find(|(_, called)| calls(called))
+            .map(|(name, _)| name.as_str())
+    }
+
     /// Whether the binding called `name` is watched.
     pub fn watched(&self, name: &str) -> bool {
         self.watching.iter().any(|watched| watched == name)
@@ -78,17 +98,21 @@ impl Env {
                 initial,
                 shown,
                 uses,
+                calls,
             } => {
                 let binding = &mut self.bindings[self.by_name[&name]];
                 binding.initial = initial;
                 binding.shown = shown;
                 binding.uses = uses;
+                binding.calls = calls;
             }
             Change::Graphdef(graph) => self.graphdefs.push(graph),
             Change::Defn(defn) => self.defns.push(defn),
             Change::Redefn(new) => {
                 if let Some(defn) = self.defns.iter_mut().find(|defn| defn.name == new.name) {
                     defn.params = new.params;
+                    defn.types = new.types;
+                    defn.result = new.result;
                     defn.shown = new.shown;
                     defn.uses = new.uses;
                 }
@@ -114,6 +138,8 @@ pub struct Binding {
     pub shown: String,
     /// The bindings the definition depends on, for the cycle check.
     pub uses: Vec<String>,
+    /// The defns the definition calls, wherever in it they are.
+    pub calls: Vec<String>,
 }
 
 /// How a binding changes once it's made.
@@ -134,6 +160,8 @@ pub struct Graphdef {
     pub name: String,
     pub params: Vec<String>,
     pub body: Form,
+    /// The defns the body calls.
+    pub calls: Vec<String>,
     /// The `defgraph` as typed, for `graph`.
     pub shown: String,
 }
@@ -184,6 +212,8 @@ fn usage(name: &str, params: &[String]) -> String {
 pub struct Redefn {
     pub name: String,
     pub params: Vec<String>,
+    pub types: Vec<Type>,
+    pub result: Type,
     pub shown: String,
     pub uses: Vec<String>,
 }
@@ -192,20 +222,21 @@ pub struct Redefn {
 pub(crate) enum Change {
     /// A new binding.
     Bind(Binding),
-    /// A redefinition's new text, uses and initial-value slot. Its new node
+    /// A redefinition's new text, names and initial-value slot. Its new node
     /// is built by the binding's own construct, in the same transaction.
     Describe {
         name: String,
         initial: Option<Cell<Value>>,
         shown: String,
         uses: Vec<String>,
+        calls: Vec<String>,
     },
     /// A new defgraph.
     Graphdef(Graphdef),
     /// A new defn.
     Defn(Defn),
-    /// A redefined defn. Its types stay, and its new function is built by its
-    /// own construct, in the same transaction.
+    /// A redefined defn. Its new function is built by its own construct, in the
+    /// same transaction.
     Redefn(Redefn),
     /// A binding now watched.
     Watch(String),

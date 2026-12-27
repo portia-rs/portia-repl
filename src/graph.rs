@@ -331,6 +331,7 @@ pub enum Command {
         def: Def,
         shown: String,
         uses: Vec<String>,
+        calls: Vec<String>,
     },
     /// An event for the input whose key this is.
     Send { key: Key, literal: Value },
@@ -341,13 +342,14 @@ pub enum Command {
         def: Def,
         shown: String,
         uses: Vec<String>,
+        calls: Vec<String>,
     },
     /// A defgraph, which builds nothing.
     Defgraph(Graphdef),
     /// A named function of values.
     Defn(NewDefn),
-    /// A new function for the defn whose key this is, of the same type, and
-    /// what else that changes.
+    /// A new function for the defn whose key this is, and what else that
+    /// changes.
     Redefn {
         key: Key,
         lambda: Lambda,
@@ -507,6 +509,7 @@ fn make(
         initial: None,
         shown: shown.clone(),
         uses,
+        calls: Vec::new(),
     };
     let change = match command {
         Command::Input { name, ty, shown } => {
@@ -537,6 +540,7 @@ fn make(
             def,
             shown,
             uses,
+            calls,
         } => {
             let (key, redefinitions) = router.select_fresh(b);
             let node = if let Def::Hold(..) = def {
@@ -554,6 +558,7 @@ fn make(
             let initial = def.slot(b);
             Change::Bind(Binding {
                 initial,
+                calls: calls.clone(),
                 ..binding(name, *ty, node, Kind::Defined(key), shown, uses.clone())
             })
         }
@@ -563,12 +568,14 @@ fn make(
             def,
             shown,
             uses,
+            calls,
             ..
         } => Change::Describe {
             name: name.clone(),
             initial: def.slot(b),
             shown: shown.clone(),
             uses: uses.clone(),
+            calls: calls.clone(),
         },
         Command::Defgraph(graph) => Change::Graphdef(graph.clone()),
         Command::Defn(defn) => Change::Defn(defn.bind(b, router)),

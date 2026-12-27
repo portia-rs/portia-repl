@@ -805,8 +805,10 @@ pub(crate) struct Signed {
 /// is checked, and that no call in it leads back to it. A cycle of functions'
 /// cells would be one no order can evaluate, like a cycle of bindings.
 ///
-/// A parameter with no type written has the one it had, if `old` is what
-/// this redefines, and otherwise the one the body decides.
+/// `old` is the defn this redefines, if there is one. If something calls
+/// that, it was checked against its type, so the type has to stay. If
+/// nothing does, the type is the new body's to decide, and a parameter that
+/// leaves open has the type it had.
 pub(crate) fn defn(
     env: &Env,
     name: &str,
@@ -815,31 +817,41 @@ pub(crate) fn defn(
     body: &Form,
 ) -> Checked<Signed> {
     let (params, mut known) = params_and_types(params)?;
-    if let Some(old) = old {
-        if params.len() != old.types.len() {
+    let old_types = old.map_or(&[][..], |old| &old.types);
+    let called = old.and_then(|old| Some((old, env.caller(name)?)));
+    if let Some((_, caller)) = called {
+        if params.len() != old_types.len() {
             return Err(format!(
-                "{name} takes {}, and a redefinition can't make that {}",
-                counted(old.types.len(), "parameter"),
+                "{name} takes {}, and {caller} calls it, so a redefinition can't make that {}",
+                counted(old_types.len(), "parameter"),
                 params.len()
             ));
         }
-        for (known, &ty) in known.iter_mut().zip(&old.types) {
+        for (known, &ty) in known.iter_mut().zip(old_types) {
             known.get_or_insert(ty);
         }
     }
     value_shape(env, body, &params, Slot::Defn(name))?;
-    let mut types = Vec::with_capacity(params.len());
-    for (param, possible) in params.iter().zip(infer(env, &params, &known, body)) {
-        let [ty] = possible.as_slice() else {
-            return Err(undecided(param, &possible));
-        };
-        types.push(*ty);
-    }
+    let fallback = if params.len() == old_types.len() {
+        old_types
+    } else {
+        &[]
+    };
+    let types = decide(env, &params, known, fallback, body)?;
     let (result, lambda, callees) = lambda(env, body, &params, &types)?;
     let uses: Vec<String> = callees.iter().map(|defn| defn.name.clone()).collect();
     let calls = |name: &str| env.defn(name).map(|defn| defn.uses.as_slice());
     if let Some(path) = path_back(&calls, name, &uses) {
         return Err(calls_itself(name, &path));
+    }
+    if let Some((old, caller)) = called
+        && (&types, result) != (&old.types, old.result)
+    {
+        return Err(format!(
+            "{name} is {}, and {caller} calls it, so it can't become {}",
+            arrow(&old.types, old.result),
+            arrow(&types, result)
+        ));
     }
     Ok(Signed {
         params,
@@ -848,6 +860,28 @@ pub(crate) fn defn(
         lambda,
         uses,
     })
+}
+
+/// The types of a defn's parameters: those in `known`, what the body
+/// decides, and for one it leaves open, the one in `old`, if the body allows
+/// that. One at a time, since each can decide others.
+fn decide(
+    env: &Env,
+    params: &[String],
+    mut known: Vec<Option<Type>>,
+    old: &[Type],
+    body: &Form,
+) -> Checked<Vec<Type>> {
+    loop {
+        let possible = infer(env, params, &known, body);
+        let Some(i) = possible.iter().position(|types| types.len() != 1) else {
+            return Ok(possible.into_iter().flatten().collect());
+        };
+        match old.get(i) {
+            Some(ty) if possible[i].contains(ty) => known[i] = Some(*ty),
+            _ => return Err(undecided(&params[i], &possible[i])),
+        }
+    }
 }
 
 /// Why a parameter needs its type written: the body allows each of these.
@@ -1061,5 +1095,36 @@ fn named(env: &Env, form: &Form, names: &mut Vec<String>) {
         for arg in args {
             named(env, arg, names);
         }
+    }
+}
+
+/// The defns a checked expression calls, in a fn or by name in a function
+/// slot. Unlike [`uses`], it looks everywhere, in what's only read too,
+/// since a call is checked against its defn's type wherever it is.
+pub(crate) fn calls(env: &Env, form: &Form) -> Vec<String> {
+    let mut names = Vec::new();
+    called(env, form, &mut names);
+    names
+}
+
+fn called(env: &Env, form: &Form, names: &mut Vec<String>) {
+    let Form::List(forms) = form else {
+        return;
+    };
+    let mut call = |name: &String| {
+        if env.defn(name).is_some() {
+            names.push(name.clone());
+        }
+    };
+    if let Some(Form::Symbol(head)) = forms.first() {
+        call(head);
+        if let Some(Form::Symbol(function)) = forms.get(1)
+            && Combinator::named(head).is_some()
+        {
+            call(function);
+        }
+    }
+    for form in forms {
+        called(env, form, names);
     }
 }

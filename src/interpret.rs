@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::check::{
-    self, Checked, arrow, cycle, fresh, literal_of, lookup, params_of, shape, uses,
+    self, Checked, arrow, calls, cycle, fresh, literal_of, lookup, params_of, shape, uses,
 };
 use crate::env::{Env, Graphdef, Kind, Redefn};
 use crate::graph::{Command, Effect, NewDefn};
@@ -91,12 +91,14 @@ fn def(env: &Env, name: &Form, definition: &Form) -> Checked<Step> {
         let name = fresh(env, name)?.to_string();
         let (ty, def) = check::definition(env, definition, Some(&name))?;
         let uses = uses(env, definition);
+        let calls = calls(env, definition);
         return Ok(Step::Send(Command::Define {
             name,
             ty,
             def,
             shown,
             uses,
+            calls,
         }));
     };
     let Kind::Defined(key) = binding.kind else {
@@ -124,6 +126,7 @@ fn def(env: &Env, name: &Form, definition: &Form) -> Checked<Step> {
         def,
         shown,
         uses,
+        calls: calls(env, definition),
     }))
 }
 
@@ -150,6 +153,7 @@ fn defgraph(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step>
         name: name.to_string(),
         params: names,
         body: body.clone(),
+        calls: calls(env, body),
         shown: format!("(defgraph {name} {params} {body})"),
     })))
 }
@@ -165,20 +169,14 @@ fn defn(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step> {
     };
     if let Some(defn) = bound {
         let signed = check::defn(env, &defn.name, Some(defn), params, body)?;
-        // The type stays, since callers were checked against it.
-        if (&signed.types, signed.result) != (&defn.types, defn.result) {
-            return Err(format!(
-                "{name} is {}, and {body} makes it {}",
-                arrow(&defn.types, defn.result),
-                arrow(&signed.types, signed.result)
-            ));
-        }
         return Ok(Step::Send(Command::Redefn {
             key: defn.key,
             lambda: signed.lambda,
             change: Redefn {
                 name: defn.name.clone(),
                 params: signed.params,
+                types: signed.types,
+                result: signed.result,
                 shown,
                 uses: signed.uses,
             },
