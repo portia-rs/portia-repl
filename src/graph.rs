@@ -41,16 +41,16 @@ use crate::ty::{Node, NodeType, Type, Value};
 #[derive(Debug)]
 pub enum Def {
     /// A function lifted over cells, each a definition of its own.
-    Lift(Lambda, Vec<Def>),
+    Lift(Callable, Vec<Def>),
     /// A function of each of a stream's events and the values of cells: a
     /// `snapshot`, or a `map` if there are none.
-    Snapshot(Lambda, Box<Def>, Vec<Def>),
+    Snapshot(Callable, Box<Def>, Vec<Def>),
     /// The events of a stream that a function of each, and of the values of
     /// cells, says to keep.
-    Filter(Lambda, Box<Def>, Vec<Def>),
+    Filter(Callable, Box<Def>, Vec<Def>),
     /// The events of two streams, with a function to make one of two that
     /// are simultaneous.
-    Merge(Lambda, Box<Def>, Box<Def>),
+    Merge(Callable, Box<Def>, Box<Def>),
     /// A stream held in a cell.
     Hold(Box<Def>, Initial),
     /// A `defgraph` called with arguments: each is built once, and the
@@ -66,7 +66,7 @@ pub enum Def {
     Literal(Value),
 }
 
-/// A combinator's function or a `defn`'s: its body, compiled, and the cells
+/// A `fn` or the function of a `defn`: its body, compiled, and the cells
 /// of the `defn`s it calls, in the order the body numbers them.
 #[derive(Debug)]
 pub struct Lambda {
@@ -83,6 +83,25 @@ impl Lambda {
         self.callees
             .iter()
             .fold(func, |func, &callee| (func, callee).lift(b, Func::link))
+    }
+}
+
+/// What's in a combinator's function slot.
+#[derive(Debug)]
+pub enum Callable {
+    /// A `fn`, or a registry function by name.
+    Lambda(Lambda),
+    /// A `defn` by name: the slot is its own cell.
+    Defn(Cell<Func>),
+}
+
+impl Callable {
+    /// The function's cell, which is built unless it's a `defn`'s.
+    fn build(&self, b: &mut BuildContext) -> Cell<Func> {
+        match self {
+            Callable::Lambda(lambda) => lambda.build(b),
+            Callable::Defn(func) => *func,
+        }
     }
 }
 
@@ -211,7 +230,7 @@ fn lift(b: &mut BuildContext, func: Cell<Func>, args: &[Cell<Value>]) -> Cell<Va
 fn over_events(
     b: &mut BuildContext,
     params: &[Node],
-    (func, stream, cells): (&Lambda, &Def, &[Def]),
+    (func, stream, cells): (&Callable, &Def, &[Def]),
     fire: impl Fn(Vec<Value>, &Func) -> Option<Value> + 'static,
 ) -> Shared<Value> {
     fn gather(mut args: Vec<Value>, value: &Value) -> Vec<Value> {

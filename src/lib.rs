@@ -25,6 +25,7 @@
 //! | `(def y (lift (fn [a] (mul a a)) x))` | Redefine `y`, of the same type and with no cycle; everything downstream follows. |
 //! | `(defgraph g [a n] (lift (fn [a n] (add (mul a n) 1)) a n))` | Name a body of graph building: `(def y (g x 2))` builds it afresh, with `x` and `2` for `a` and `n`. |
 //! | `(defn f [a n] (add (mul a n) 1))` | Name a function of values, which any `fn` or other `defn` can call. A parameter whose type the body doesn't decide is written `(a Int)`. Redefining it, of the same type, reaches every caller. |
+//! | `(def y (lift f x 2))` | A `defn` or a built-in function can go by name where a `fn` does. |
 //! | `(send s 5)` | Send an event to an input stream. |
 //! | `(watch y)` | Print `y = value` now and at every step of a cell, or at every event of a stream. |
 //! | `(unwatch y)` | Stop printing `y`. |

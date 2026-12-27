@@ -256,7 +256,9 @@ fn each_refusal_of_a_map_or_a_snapshot_touches_nothing() {
             ),
             (
                 "(def u (map s (fn [e] e)))",
-                &["error: s is not a fn: a map's function is (fn [param ...] expr)"],
+                &[
+                    "error: s is a stream: a map takes (fn [param ...] expr), or the name of a function",
+                ],
             ),
             (
                 "(def u (map (fn [e] (map (fn [f] f) e)) s))",

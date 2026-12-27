@@ -14,7 +14,7 @@ use std::collections::HashSet;
 
 use crate::env::{Binding, Defn, Env, Graphdef};
 use crate::func::{Expr, Func};
-use crate::graph::{Def, Initial, Lambda};
+use crate::graph::{Callable, Def, Initial, Lambda};
 use crate::infer::infer;
 use crate::read::Form;
 use crate::registry::{self, Function};
@@ -183,17 +183,18 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Node
     let (function, args) = head(definition, forms)?;
     if let Some(combinator) = Combinator::named(function) {
         // A defgraph's body passed `shape`, so its fns can't fail here.
-        let Applied { params, body, args } = applied(env, combinator, args, None)?;
+        let Applied { function, args } = applied(env, combinator, args, None)?;
         let (types, mut defs) = check_all(env, args, scope)?;
         let types = values_of(combinator, args, &types)?;
-        let (ty, func, _) = lambda(env, body, &params, &types)?;
+        let (ty, func) = function.check(env, args, &types)?;
         let gives = |wanted: Type| {
             if ty == wanted {
                 return Ok(());
             }
             let name = combinator.name();
             Err(format!(
-                "{body} is {ty}, and this {name}'s fn has to give {wanted}"
+                "{}, and this {name}'s function has to give {wanted}",
+                function.gives(ty)
             ))
         };
         // What follows the streams is the cells.
@@ -400,18 +401,59 @@ fn counted(n: usize, thing: &str) -> String {
     format!("{n} {thing}{s}")
 }
 
-/// A combinator's arguments, read: its fn's parameters and body, and the
-/// graph expressions the fn is applied to.
+/// A combinator's arguments, read: its function, and the graph expressions
+/// it's applied to.
 struct Applied<'f> {
-    params: Vec<String>,
-    body: &'f Form,
+    function: Slotted<'f>,
     args: &'f [Form],
 }
 
-/// Reads `((fn [param ...] body) arg ...)`, the arguments of `combinator`,
-/// and checks what can be checked without their types: that it takes that
-/// many, with at most [`MOST_CELLS`] cells, that there's a parameter for
-/// each, and that the body passes [`value_shape`]. `graph` is the defgraph
+/// What a combinator's function slot has in it.
+enum Slotted<'f> {
+    /// A fn: its parameters and body.
+    Fn(Vec<String>, &'f Form),
+    /// The name of a registry function or a defn.
+    Named(&'f str),
+}
+
+impl Slotted<'_> {
+    /// Checks the function against `types`, those of the values of `args`
+    /// that it's passed, and returns its result's type and what to build.
+    fn check(&self, env: &Env, args: &[Form], types: &[Type]) -> Checked<(Type, Callable)> {
+        let name = match self {
+            Slotted::Fn(params, body) => {
+                let (ty, lambda, _) = lambda(env, body, params, types)?;
+                return Ok((ty, Callable::Lambda(lambda)));
+            }
+            Slotted::Named(name) => name,
+        };
+        if let Some(defn) = env.defn(name) {
+            takes(name, &defn.types, args, types)?;
+            return Ok((defn.result, Callable::Defn(defn.func)));
+        }
+        let f = resolve(name, args, types)?;
+        let args = (0..types.len()).map(Expr::Arg).collect();
+        let lambda = Lambda {
+            func: Func::new(Expr::Apply(f.apply, args)),
+            callees: Vec::new(),
+        };
+        Ok((f.result, Callable::Lambda(lambda)))
+    }
+
+    /// What a refusal of its result's type says it is.
+    fn gives(&self, ty: Type) -> String {
+        match self {
+            Slotted::Fn(_, body) => format!("{body} is {ty}"),
+            Slotted::Named(name) => format!("{name} gives {ty}"),
+        }
+    }
+}
+
+/// Reads `((fn [param ...] body) arg ...)` or `(name arg ...)`, the
+/// arguments of `combinator`, and checks what can be checked without their
+/// types: that it takes that many, with at most [`MOST_CELLS`] cells, that
+/// the function has a parameter for each, and that a fn's body passes
+/// [`value_shape`]. `graph` is the defgraph
 /// whose body this is in, if it's in one.
 fn applied<'f>(
     env: &Env,
@@ -432,27 +474,66 @@ fn applied<'f>(
             "{name} takes at most {MOST_CELLS} cells, not {cells}"
         ));
     }
-    let not_a_fn =
-        || format!("{function} is not a fn: a {name}'s function is (fn [param ...] expr)");
-    let Form::List(forms) = function else {
-        return Err(not_a_fn());
-    };
-    let [Form::Symbol(fn_), params, body] = forms.as_slice() else {
-        return Err(not_a_fn());
-    };
-    if fn_ != "fn" {
-        return Err(not_a_fn());
-    }
-    let params = params_of(params)?;
-    if params.len() != args.len() {
-        return Err(format!(
-            "the fn takes {}, and the {name} passes it {}",
-            counted(params.len(), "parameter"),
+    let counts = |function: &str, params: usize| {
+        if params == args.len() {
+            return Ok(());
+        }
+        Err(format!(
+            "{function} takes {}, and the {name} passes it {}",
+            counted(params, "parameter"),
             combinator.passes(cells)
-        ));
+        ))
+    };
+    let function = match function {
+        Form::Symbol(function) => {
+            counts(function, named_function(env, combinator, function)?)?;
+            Slotted::Named(function)
+        }
+        Form::List(forms) if matches!(forms.as_slice(), [Form::Symbol(head), _, _] if head == "fn") =>
+        {
+            let (params, body) = (params_of(&forms[1])?, &forms[2]);
+            counts("the fn", params.len())?;
+            value_shape(env, body, &params, Slot::Fn { combinator, graph })?;
+            Slotted::Fn(params, body)
+        }
+        _ => {
+            return Err(format!(
+                "{function} is not a function: {}",
+                slot_takes(name)
+            ));
+        }
+    };
+    Ok(Applied { function, args })
+}
+
+/// What a function slot takes, for a refusal of what's in it.
+fn slot_takes(combinator: &str) -> String {
+    format!("a {combinator} takes (fn [param ...] expr), or the name of a function")
+}
+
+/// How many parameters the function called `name` has, for `combinator`'s
+/// function slot. A registry function's signatures share an arity.
+fn named_function(env: &Env, combinator: Combinator, name: &str) -> Checked<usize> {
+    if let Some(f) = registry::named(name).next() {
+        return Ok(f.params.len());
     }
-    value_shape(env, body, &params, Slot::Fn { combinator, graph })?;
-    Ok(Applied { params, body, args })
+    if let Some(defn) = env.defn(name) {
+        return Ok(defn.types.len());
+    }
+    let what = if let Some(binding) = env.binding(name) {
+        match binding.ty {
+            NodeType::Cell(_) => "a cell",
+            NodeType::Stream(_) => "a stream",
+        }
+    } else if env.graphdef(name).is_some() {
+        "a defgraph"
+    } else {
+        return Err(format!("no function named {name}"));
+    };
+    Err(format!(
+        "{name} is {what}: {}",
+        slot_takes(combinator.name())
+    ))
 }
 
 /// Whose function a body is, which decides what the refusal of a name in it
@@ -941,8 +1022,8 @@ fn named(env: &Env, form: &Form, names: &mut Vec<String>) {
         return;
     }
     if let Some(combinator) = Combinator::named(function) {
-        // The first argument is the fn, whose body names only its
-        // parameters, and what follows any streams is cells it reads.
+        // The first argument is the function, which isn't a binding and
+        // names none, and what follows any streams is cells it reads.
         let depends = match combinator.streams() {
             0 => args.len(),
             streams => streams,
