@@ -270,11 +270,12 @@ no generalization. Where the body doesn't pin them, as in `(defn same [a b] (eq
 a b))`, since `eq` is defined on both `Int` and `Str`, it's an error asking for
 an annotation, which is `(defn same [(a Int) b] …)`: the parameter's name and
 then its type, as in `(input x Int)`, on as many parameters as need it. Callers
-are checked against a `defn`'s type, so a redefinition keeps it. Its new body
-is checked against the types it had, and needs no annotation even if it
-wouldn't decide them alone. A slot's type is fixed when the node is built, so
-anything later put in it is checked against that type, as redefinition is
-today.
+are checked against a `defn`'s type, so while anything calls it a redefinition
+keeps that type. Its new body is checked against the types it had, and needs no
+annotation even if it wouldn't decide them alone. With no callers there's
+nothing to protect, and a redefinition can change the type. A slot's type is
+fixed when the node is built, so anything later put in it is checked against
+that type, as redefinition is today.
 
 **No recursion among `defn`s.** A `defn` that calls itself, directly or through
 others, would be a cycle of function cells. It's refused, like a cyclic
