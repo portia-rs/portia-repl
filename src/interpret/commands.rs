@@ -10,10 +10,10 @@ use std::fmt::Write;
 use crate::read::Form;
 use crate::registry::{self, Function};
 
-use crate::check::{Checked, signature};
+use crate::check::{Checked, arrow};
 use crate::env::Env;
 
-use super::{Step, def, defgraph, graph, input, send, tick, unwatch, watch};
+use super::{Step, def, defgraph, defn, graph, input, send, tick, unwatch, watch};
 
 /// A command, its help, and what runs it.
 pub(super) struct Spec {
@@ -114,6 +114,30 @@ const COMMANDS: &[Spec] = &[
         run: |env, args| defgraph(env, &args[0], &args[1], &args[2]),
     },
     Spec {
+        name: "defn",
+        usage: "(defn name [param ...] expr)",
+        summary: "name a function of values, for a `fn` to call",
+        detail: &[
+            "Names a function, which any `fn` or other `defn` can call as",
+            "`(name arg ...)`. `expr` is what a `fn`'s body is: it names only the",
+            "parameters, and computes a value. It decides their types, and one it",
+            "leaves open is written with its type, as `(a Int)`.",
+            "",
+            "Redefining one reaches everything that calls it, and rebuilds none of",
+            "it, so a `hold` keeps its state. While anything calls it, its type",
+            "must stay the same. It can't call itself, even through another.",
+            "",
+            "A `defgraph` names a piece of graph, and a `defn` what runs inside a",
+            "node of one.",
+            "",
+            "    (defn word [x n w] (if (eq (mod x n) 0) w \"\"))",
+            "    (defn same [(a Int) b] (eq a b))",
+            "    (def fizz (lift word x 3 \"Fizz\"))",
+        ],
+        arity: (3, 3),
+        run: |env, args| defn(env, &args[0], &args[1], &args[2]),
+    },
+    Spec {
         name: "watch",
         usage: "(watch name)",
         summary: "print a cell's value now and at every step, or a stream's events",
@@ -143,10 +167,10 @@ const COMMANDS: &[Spec] = &[
     Spec {
         name: "graph",
         usage: "(graph)",
-        summary: "list every defgraph and binding",
+        summary: "list every defgraph, defn and binding",
         detail: &[
-            "Lists every defgraph as written, then every binding as",
-            "`name : Type = definition`, in the order they were made.",
+            "Lists every defgraph as written, then every defn and every binding as",
+            "`name : Type = definition`, each in the order they were made.",
         ],
         arity: (0, 0),
         run: |env, _| Ok(graph(env)),
@@ -159,7 +183,7 @@ const COMMANDS: &[Spec] = &[
             "`(help)` lists the topics. `(help commands)` and `(help fns)` list",
             "the commands and the functions, `(help all)` both, and `(help name)`",
             "shows one in detail. The topic names and the command names are",
-            "reserved, so no binding or defgraph can take them.",
+            "reserved, so no binding, defgraph or defn can take them.",
         ],
         arity: (0, 1),
         run: |env, args| help(env, args.first()),
@@ -294,9 +318,12 @@ const FORMS: &[Syntax] = &[
         summary: "a function of values, in a combinator's function slot",
         detail: &[
             "A function of its parameters' values. `expr` names only the",
-            "parameters, and calls the functions `(help fns)` lists. A fn is only",
-            "ever the function of a `lift`, `map`, `snapshot`, `filter` or",
-            "`merge`: it isn't a value, and can't be bound.",
+            "parameters, and calls the functions `(help fns)` lists, your defns",
+            "among them. A fn is only ever the function of a `lift`, `map`,",
+            "`snapshot`, `filter` or `merge`: it isn't a value, and can't be bound.",
+            "",
+            "The name of one of those functions, or of a `defn`, can go where a fn",
+            "does: `(lift add x y)` is `(lift (fn [a b] (add a b)) x y)`.",
             "",
             "    (fn [a b] (add a (mul a b)))",
         ],
@@ -311,7 +338,7 @@ const INDEX: [[&str; 2]; 4] = [
     ["(help commands)", "every command, one line each"],
     [
         "(help fns)",
-        "every form, every function, and your defgraphs",
+        "every form and function, and your defns and defgraphs",
     ],
     ["(help all)", "both lists"],
     ["(help name)", "one command or function in detail"],
@@ -386,7 +413,8 @@ fn help(env: &Env, topic: Option<&Form>) -> Checked<Step> {
     Ok(Step::Say(lines))
 }
 
-/// The forms, then the registry's functions, then the defgraphs, apart.
+/// The forms, then the registry's functions, then the defns, then the
+/// defgraphs, apart.
 fn fns(env: &Env) -> Vec<String> {
     let mut lines = table(
         FORMS
@@ -407,6 +435,15 @@ fn fns(env: &Env) -> Vec<String> {
         }
     }
     lines.extend(table(rows));
+    let defns = env.defns();
+    if !defns.is_empty() {
+        lines.push(String::new());
+        lines.extend(table(
+            defns
+                .iter()
+                .map(|defn| vec![defn.usage(), arrow(&defn.types, defn.result)]),
+        ));
+    }
     let graphdefs = env.graphdefs();
     if !graphdefs.is_empty() {
         lines.push(String::new());
@@ -419,7 +456,7 @@ fn fns(env: &Env) -> Vec<String> {
     lines
 }
 
-/// `(help name)` of a command, a function, or a defgraph.
+/// `(help name)` of a command, a function, a defn, or a defgraph.
 fn detail(env: &Env, name: &str) -> Option<Vec<String>> {
     if let Some(command) = COMMANDS.iter().find(|command| command.name == name) {
         let mut lines = vec![command.usage.to_string(), String::new()];
@@ -439,6 +476,14 @@ fn detail(env: &Env, name: &str) -> Option<Vec<String>> {
         lines.push(String::new());
         lines.extend(detail.iter().map(ToString::to_string));
         return Some(lines);
+    }
+    if let Some(defn) = env.defn(name) {
+        return Some(vec![
+            defn.usage(),
+            format!("    {}", arrow(&defn.types, defn.result)),
+            String::new(),
+            format!("    (defn {name} {})", defn.shown),
+        ]);
     }
     let graph = env.graphdef(name)?;
     Some(vec![
@@ -462,7 +507,7 @@ fn commands() -> Vec<String> {
 
 /// A signature with its result, as `(Int, Int) -> Bool`.
 fn typed(f: &Function) -> String {
-    format!("{} -> {}", signature(f.params), f.result)
+    arrow(f.params, f.result)
 }
 
 /// Rows of cells, each column but the last padded to its widest cell.

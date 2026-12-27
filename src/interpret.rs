@@ -6,9 +6,11 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::check::{self, Checked, cycle, fresh, literal_of, lookup, params_of, shape, uses};
-use crate::env::{Env, Graphdef, Kind};
-use crate::graph::{Command, Effect};
+use crate::check::{
+    self, Checked, arrow, calls, cycle, fresh, literal_of, lookup, params_of, shape, uses,
+};
+use crate::env::{Env, Graphdef, Kind, Redefn};
+use crate::graph::{Command, Effect, NewDefn};
 use crate::read::{Form, read};
 use crate::registry;
 use crate::ty::{Type, Value};
@@ -89,12 +91,14 @@ fn def(env: &Env, name: &Form, definition: &Form) -> Checked<Step> {
         let name = fresh(env, name)?.to_string();
         let (ty, def) = check::definition(env, definition, Some(&name))?;
         let uses = uses(env, definition);
+        let calls = calls(env, definition);
         return Ok(Step::Send(Command::Define {
             name,
             ty,
             def,
             shown,
             uses,
+            calls,
         }));
     };
     let Kind::Defined(key) = binding.kind else {
@@ -122,6 +126,7 @@ fn def(env: &Env, name: &Form, definition: &Form) -> Checked<Step> {
         def,
         shown,
         uses,
+        calls: calls(env, definition),
     }))
 }
 
@@ -148,7 +153,48 @@ fn defgraph(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step>
         name: name.to_string(),
         params: names,
         body: body.clone(),
+        calls: calls(env, body),
         shown: format!("(defgraph {name} {params} {body})"),
+    })))
+}
+
+/// `(defn f [x] (add x 1))`: a name for a function of values, which a
+/// `fn` or another `defn` can call. Of an existing `defn`, a new function,
+/// which its callers follow.
+fn defn(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step> {
+    let shown = format!("{params} {body}");
+    let bound = match name {
+        Form::Symbol(name) => env.defn(name),
+        _ => None,
+    };
+    if let Some(defn) = bound {
+        let signed = check::defn(env, &defn.name, Some(defn), params, body)?;
+        return Ok(Step::Send(Command::Redefn {
+            key: defn.key,
+            lambda: signed.lambda,
+            change: Redefn {
+                name: defn.name.clone(),
+                params: signed.params,
+                types: signed.types,
+                result: signed.result,
+                shown,
+                uses: signed.uses,
+            },
+        }));
+    }
+    let name = fresh(env, name)?;
+    if registry::named(name).next().is_some() {
+        return Err(format!("{name} is a function in the registry"));
+    }
+    let signed = check::defn(env, name, None, params, body)?;
+    Ok(Step::Send(Command::Defn(NewDefn {
+        name: name.to_string(),
+        params: signed.params,
+        types: signed.types,
+        result: signed.result,
+        lambda: signed.lambda,
+        shown,
+        uses: signed.uses,
     })))
 }
 
@@ -191,13 +237,17 @@ fn unwatch(env: &Env, name: &Form) -> Checked<Step> {
     Ok(Step::Send(Command::Unwatch(name.clone())))
 }
 
-/// `(graph)`: every defgraph, and every binding, its type and its
-/// definition.
+/// `(graph)`: every defgraph, then every defn and every binding, with its
+/// type and its definition.
 fn graph(env: &Env) -> Step {
     let graphdefs = env.graphdefs().iter().map(|graph| graph.shown.clone());
+    let defns = env.defns().iter().map(|defn| {
+        let types = arrow(&defn.types, defn.result);
+        format!("{} : {types} = (defn {})", defn.name, defn.shown)
+    });
     let bindings = env
         .bindings()
         .iter()
         .map(|binding| format!("{} : {} = {}", binding.name, binding.ty, binding.shown));
-    Step::Say(graphdefs.chain(bindings).collect())
+    Step::Say(graphdefs.chain(defns).chain(bindings).collect())
 }

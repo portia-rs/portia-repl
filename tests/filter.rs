@@ -164,7 +164,7 @@ fn each_refusal_of_a_filter_or_a_merge_touches_nothing() {
         &[
             (
                 "(def u (filter (fn [e] (add e 1)) s))",
-                &["error: (add e 1) is Int, and this filter's fn has to give Bool"],
+                &["error: (add e 1) is Int, and this filter's function has to give Bool"],
             ),
             (
                 "(def u (filter (fn [e] true) x))",
@@ -195,7 +195,7 @@ fn each_refusal_of_a_filter_or_a_merge_touches_nothing() {
             ),
             (
                 "(def u (merge (fn [a b] (eq a b)) s t))",
-                &["error: (eq a b) is Bool, and this merge's fn has to give Int"],
+                &["error: (eq a b) is Bool, and this merge's function has to give Int"],
             ),
             (
                 "(def u (merge (fn [a b] a) s x))",

@@ -120,13 +120,13 @@ fn each_refusal_of_a_lift_touches_nothing() {
             (
                 "(def w (lift (fn [a] (lift (fn [b] b) a)) x))",
                 &[
-                    "error: lift is a graph form, which builds nodes, and a fn's body only computes a value",
+                    "error: lift is a graph form, which builds nodes, and a function's body only computes a value",
                 ],
             ),
             (
                 "(def w (lift (fn [a] (twice a)) x))",
                 &[
-                    "error: twice is a defgraph, which builds nodes, and a fn's body only computes a value",
+                    "error: twice is a defgraph, which builds nodes, and a function's body only computes a value",
                 ],
             ),
             // A fn lives only in a combinator's function slot.
@@ -140,11 +140,13 @@ fn each_refusal_of_a_lift_touches_nothing() {
             ),
             (
                 "(def w (lift add x))",
-                &["error: add is not a fn: a lift's function is (fn [param ...] expr)"],
+                &["error: add takes 2 parameters, and the lift passes it 1 cell"],
             ),
             (
                 "(def w (lift (fn [a]) x))",
-                &["error: (fn [a]) is not a fn: a lift's function is (fn [param ...] expr)"],
+                &[
+                    "error: (fn [a]) is not a function: a lift takes (fn [param ...] expr), or the name of a function",
+                ],
             ),
             (
                 "(def w (lift (fn a a) x))",

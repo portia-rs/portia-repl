@@ -256,12 +256,14 @@ fn each_refusal_of_a_map_or_a_snapshot_touches_nothing() {
             ),
             (
                 "(def u (map s (fn [e] e)))",
-                &["error: s is not a fn: a map's function is (fn [param ...] expr)"],
+                &[
+                    "error: s is a stream: a map takes (fn [param ...] expr), or the name of a function",
+                ],
             ),
             (
                 "(def u (map (fn [e] (map (fn [f] f) e)) s))",
                 &[
-                    "error: map is a graph form, which builds nodes, and a fn's body only computes a value",
+                    "error: map is a graph form, which builds nodes, and a function's body only computes a value",
                 ],
             ),
             // The fn is typed from what it's applied to.

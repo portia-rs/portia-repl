@@ -2,10 +2,10 @@
 (input in Int)
 (tick t 1000)
 (def x (hold in 1))
-(defgraph word-for-mod-n [x n word] (lift (fn [x n word] (if (eq (mod x n) 0) word "")) x n word))
-(def fizz (word-for-mod-n x 3 "Fizz"))
-(def buzz (word-for-mod-n x 5 "Buzz"))
-(def words (lift (fn [fizz buzz] (cat fizz buzz)) fizz buzz))
+(defn word-for-mod-n [x n word] (if (eq (mod x n) 0) word ""))
+(def fizz (lift word-for-mod-n x 3 "Fizz"))
+(def buzz (lift word-for-mod-n x 5 "Buzz"))
+(def words (lift cat fizz buzz))
 (def out (lift (fn [words x] (if (eq words "") (str x) words)) words x))
 (watch out)
 (send in 3)
@@ -14,6 +14,6 @@
 ; Hand it to the timer.
 (def x (hold t 0))
 ; Splash on multiples of 7: one more call, and words redefined.
-(def splash (word-for-mod-n x 7 "Splash"))
+(def splash (lift word-for-mod-n x 7 "Splash"))
 (def words (lift (fn [fizz buzz splash] (cat (cat fizz buzz) splash)) fizz buzz splash))
 (graph)
