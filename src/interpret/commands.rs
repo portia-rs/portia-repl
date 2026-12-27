@@ -216,6 +216,32 @@ const FORMS: &[Syntax] = &[
         ],
     },
     Syntax {
+        name: "filter",
+        usage: "(filter (fn [param ...] expr) stream cell ...)",
+        summary: "the stream's events for which `expr` is true",
+        detail: &[
+            "A stream of the events of `stream` for which `expr`, a `Bool`, is",
+            "true. Its first parameter is the event. Any others are the values of",
+            "the cells, up to five, read as a `snapshot` reads them.",
+            "",
+            "    (filter (fn [e] (gt e 0)) clicks)",
+            "    (filter (fn [e open] open) clicks gate)",
+        ],
+    },
+    Syntax {
+        name: "merge",
+        usage: "(merge (fn [left right] expr) stream stream)",
+        summary: "the events of both streams, with `expr` where both fire",
+        detail: &[
+            "A stream of the events of both streams, which carry the same type.",
+            "When both fire in one instant it fires once, with `expr`; when one",
+            "does, its event passes through and the fn isn't called.",
+            "",
+            "    (merge (fn [a b] (add a b)) clicks taps)",
+            "    (merge (fn [a b] a) clicks taps)   ; clicks win",
+        ],
+    },
+    Syntax {
         name: "hold",
         usage: "(hold stream initial)",
         summary: "a cell of the stream's latest event, starting at `initial`",
@@ -264,8 +290,8 @@ const FORMS: &[Syntax] = &[
         detail: &[
             "A function of its parameters' values. `expr` names only the",
             "parameters, and calls the functions `(help fns)` lists. A fn is only",
-            "ever the function of a `lift`, a `map` or a `snapshot`: it isn't a",
-            "value, and can't be bound.",
+            "ever the function of a `lift`, `map`, `snapshot`, `filter` or",
+            "`merge`: it isn't a value, and can't be bound.",
             "",
             "    (fn [a b] (add a (mul a b)))",
         ],

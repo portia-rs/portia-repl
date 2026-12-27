@@ -3,8 +3,8 @@
 //! of the [`Env`] it checks against, and of nothing else.
 //!
 //! There are two languages. A graph expression, which `def` binds, is a
-//! cell or a stream: a literal, a binding, a combinator (`lift`, `map` or
-//! `snapshot`), a `hold`, or a defgraph call. A value expression, a `fn`'s
+//! cell or a stream: a literal, a binding, a combinator (`lift`, `map`,
+//! `snapshot`, `filter` or `merge`), a `hold`, or a defgraph call. A value expression, a `fn`'s
 //! body, computes a value inside a node: a literal, a parameter, or a
 //! registry function's call. Neither reaches into the other, except through
 //! a combinator's function slot.
@@ -173,14 +173,45 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Node
         let Applied { params, body, args } = applied(env, combinator, args, None)?;
         let (types, mut defs) = check_all(env, args, scope)?;
         let types = values_of(combinator, args, &types)?;
-        let (ty, body) = value(body, &params, &types)?;
-        let func = Func::new(body);
-        return Ok(if combinator == Combinator::Lift {
-            (NodeType::Cell(ty), Def::Lift(func, defs))
-        } else {
-            let cells = defs.split_off(1);
-            let stream = Box::new(defs.remove(0));
-            (NodeType::Stream(ty), Def::Snapshot(func, stream, cells))
+        let (ty, expr) = value(body, &params, &types)?;
+        let func = Func::new(expr);
+        let gives = |wanted: Type| {
+            if ty == wanted {
+                return Ok(());
+            }
+            let name = combinator.name();
+            Err(format!(
+                "{body} is {ty}, and this {name}'s fn has to give {wanted}"
+            ))
+        };
+        // What follows the streams is the cells.
+        let cells = defs.split_off(combinator.streams());
+        let mut streams = defs.into_iter();
+        return Ok(match (combinator, streams.next(), streams.next()) {
+            (Combinator::Filter, Some(stream), _) => {
+                gives(Type::Bool)?;
+                let def = Def::Filter(func, Box::new(stream), cells);
+                (NodeType::Stream(types[0]), def)
+            }
+            (_, Some(left), Some(right)) => {
+                if types[0] != types[1] {
+                    return Err(format!(
+                        "a merge's streams carry one type, and {} is {}, and {} is {}",
+                        args[0],
+                        NodeType::Stream(types[0]),
+                        args[1],
+                        NodeType::Stream(types[1])
+                    ));
+                }
+                gives(types[0])?;
+                let def = Def::Merge(func, Box::new(left), Box::new(right));
+                (NodeType::Stream(ty), def)
+            }
+            (_, Some(stream), None) => {
+                let def = Def::Snapshot(func, Box::new(stream), cells);
+                (NodeType::Stream(ty), def)
+            }
+            (_, None, _) => (NodeType::Cell(ty), Def::Lift(func, cells)),
         });
     }
     if function == "hold" {
@@ -197,27 +228,28 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Node
 }
 
 /// The types of the values `combinator` passes its fn from `args`, whose
-/// types are `types`, if each is what it takes there: a stream first, for a
-/// map or a snapshot, and cells for the rest.
+/// types are `types`, if each is what it takes there: its streams, and then
+/// cells.
 fn values_of(combinator: Combinator, args: &[Form], types: &[NodeType]) -> Checked<Vec<Type>> {
     let name = combinator.name();
+    let streams = combinator.streams();
     args.iter()
         .zip(types)
         .enumerate()
-        .map(
-            |(i, (form, ty))| match (ty, i == 0 && combinator != Combinator::Lift) {
-                (NodeType::Stream(ty), true) | (NodeType::Cell(ty), false) => Ok(*ty),
-                (NodeType::Cell(_), true) => {
-                    Err(format!("{form} is a cell, and a {name} takes a stream"))
-                }
-                (NodeType::Stream(_), false) if combinator == Combinator::Lift => {
-                    Err(format!("{form} is a stream, and a lift takes only cells"))
-                }
-                (NodeType::Stream(_), false) => Err(format!(
-                    "{form} is a stream, and a {name} takes only cells after its stream"
-                )),
-            },
-        )
+        .map(|(i, (form, ty))| match ty {
+            NodeType::Stream(ty) if i < streams => Ok(*ty),
+            NodeType::Cell(ty) if i >= streams => Ok(*ty),
+            NodeType::Cell(_) if streams == 2 => {
+                Err(format!("{form} is a cell, and a {name} takes two streams"))
+            }
+            NodeType::Cell(_) => Err(format!("{form} is a cell, and a {name} takes a stream")),
+            NodeType::Stream(_) if streams == 0 => {
+                Err(format!("{form} is a stream, and a {name} takes only cells"))
+            }
+            NodeType::Stream(_) => Err(format!(
+                "{form} is a stream, and a {name} takes only cells after its stream"
+            )),
+        })
         .collect()
 }
 
@@ -260,7 +292,7 @@ fn graphdef<'e>(env: &'e Env, function: &str, count: usize) -> Checked<&'e Graph
     Ok(graph)
 }
 
-const FN_SLOT: &str = "a fn can only be the function of a lift, a map or a snapshot";
+const FN_SLOT: &str = "a fn can only be the function of a lift, map, snapshot, filter or merge";
 
 /// The name and parameters of the defgraph whose body is being checked, or
 /// `None` outside one.
@@ -275,6 +307,12 @@ enum Combinator {
     Map,
     /// A fn of a stream's events and cells' values: a stream.
     Snapshot,
+    /// A fn that says which of a stream's events to keep, from each and
+    /// cells' values: a stream.
+    Filter,
+    /// A fn that makes one event of two streams' simultaneous ones: a
+    /// stream of both.
+    Merge,
 }
 
 impl Combinator {
@@ -283,6 +321,8 @@ impl Combinator {
             "lift" => Some(Combinator::Lift),
             "map" => Some(Combinator::Map),
             "snapshot" => Some(Combinator::Snapshot),
+            "filter" => Some(Combinator::Filter),
+            "merge" => Some(Combinator::Merge),
             _ => None,
         }
     }
@@ -292,6 +332,8 @@ impl Combinator {
             Combinator::Lift => "lift",
             Combinator::Map => "map",
             Combinator::Snapshot => "snapshot",
+            Combinator::Filter => "filter",
+            Combinator::Merge => "merge",
         }
     }
 
@@ -301,15 +343,41 @@ impl Combinator {
             Combinator::Lift => "lift takes a fn and at least one cell",
             Combinator::Map => "map takes a fn and a stream",
             Combinator::Snapshot => "snapshot takes a fn, a stream and at least one cell",
+            Combinator::Filter => "filter takes a fn, a stream and any cells its fn reads",
+            Combinator::Merge => "merge takes a fn and two streams",
         }
     }
 
-    /// What it passes its fn, given `args` besides the fn.
-    fn passes(self, args: usize) -> String {
+    /// How many streams it takes, before any cells.
+    fn streams(self) -> usize {
         match self {
-            Combinator::Lift => counted(args, "cell"),
-            Combinator::Map => "1 event".to_string(),
-            Combinator::Snapshot => format!("1 event and {}", counted(args - 1, "cell")),
+            Combinator::Lift => 0,
+            Combinator::Map | Combinator::Snapshot | Combinator::Filter => 1,
+            Combinator::Merge => 2,
+        }
+    }
+
+    /// Whether it takes this many cells, short of [`MOST_CELLS`].
+    fn takes_cells(self, cells: usize) -> bool {
+        match self {
+            Combinator::Lift | Combinator::Snapshot => cells > 0,
+            Combinator::Map | Combinator::Merge => cells == 0,
+            Combinator::Filter => true,
+        }
+    }
+
+    /// What it passes its fn, given how many cells it has.
+    fn passes(self, cells: usize) -> String {
+        match (self.streams(), cells) {
+            (0, cells) => counted(cells, "cell"),
+            (events, 0) => counted(events, "event"),
+            (events, cells) => {
+                format!(
+                    "{} and {}",
+                    counted(events, "event"),
+                    counted(cells, "cell")
+                )
+            }
         }
     }
 }
@@ -342,12 +410,11 @@ fn applied<'f>(
     let name = combinator.name();
     let takes = || combinator.takes().to_string();
     let (function, args) = args.split_first().ok_or_else(takes)?;
-    let cells = match combinator {
-        Combinator::Lift if !args.is_empty() => args.len(),
-        Combinator::Map if args.len() == 1 => 0,
-        Combinator::Snapshot if args.len() > 1 => args.len() - 1,
-        _ => return Err(takes()),
-    };
+    let cells = args
+        .len()
+        .checked_sub(combinator.streams())
+        .filter(|&cells| combinator.takes_cells(cells))
+        .ok_or_else(takes)?;
     if cells > MOST_CELLS {
         return Err(format!(
             "{name} takes at most {MOST_CELLS} cells, not {cells}"
@@ -369,7 +436,7 @@ fn applied<'f>(
         return Err(format!(
             "the fn takes {}, and the {name} passes it {}",
             counted(params.len(), "parameter"),
-            combinator.passes(args.len())
+            combinator.passes(cells)
         ));
     }
     value_shape(env, body, &params, Slot { combinator, graph })?;
@@ -387,11 +454,12 @@ struct Slot<'a> {
 impl Slot<'_> {
     /// Why the fn's body can't name the cell `name`, and what to do.
     fn refuses(self, name: &str) -> String {
-        // A map takes no cells, and a snapshot is a map that does.
+        // A map or a merge takes no cells, and a snapshot does.
         let to = match self.combinator {
             Combinator::Lift => "the lift",
-            Combinator::Map => "a snapshot",
+            Combinator::Map | Combinator::Merge => "a snapshot",
             Combinator::Snapshot => "the snapshot",
+            Combinator::Filter => "the filter",
         };
         match self.graph {
             // A defgraph's body can't name a binding either.

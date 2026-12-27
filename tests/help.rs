@@ -21,10 +21,12 @@ const COMMANDS: [&str; 9] = [
     "(help topic)                       this help",
 ];
 
-const FNS: [&str; 24] = [
+const FNS: [&str; 26] = [
     "(lift (fn [param ...] expr) cell ...)              a cell of `expr`, over the values of the cells",
     "(map (fn [param] expr) stream)                     a stream of `expr`, over the stream's events",
     "(snapshot (fn [param ...] expr) stream cell ...)   a map that also reads the values of cells",
+    "(filter (fn [param ...] expr) stream cell ...)     the stream's events for which `expr` is true",
+    "(merge (fn [left right] expr) stream stream)       the events of both streams, with `expr` where both fire",
     "(hold stream initial)                              a cell of the stream's latest event, starting at `initial`",
     "(sample cell)                                      the cell's value now, for a hold to start at",
     "(default hold)                                     the value the hold started at, for a hold to start at",
@@ -161,8 +163,8 @@ fn every_command_and_function_has_help_that_starts_with_its_usage() {
         .chain(fns.iter().filter(|line| line.starts_with('(')))
         .map(|line| line.split("   ").next().unwrap().to_string())
         .collect::<Vec<_>>();
-    // Nine commands, seven forms, and fourteen names in the registry.
-    assert_eq!(usages.len(), 9 + 7 + 14);
+    // Nine commands, nine forms, and fourteen names in the registry.
+    assert_eq!(usages.len(), 9 + 9 + 14);
     for usage in usages {
         let name = usage[1..].split([' ', ')']).next().unwrap();
         let detail = repl.run(&format!("(help {name})"));
@@ -195,7 +197,9 @@ fn the_commands_and_the_topics_are_reserved_and_parameters_may_use_them() {
     for (words, what) in [
         (&commands[..], "a command"),
         (
-            &["lift", "map", "snapshot", "hold", "sample", "default", "fn"][..],
+            &[
+                "lift", "map", "snapshot", "filter", "merge", "hold", "sample", "default", "fn",
+            ][..],
             "a form",
         ),
         (&["commands", "fns", "all"][..], "a help topic"),

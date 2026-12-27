@@ -35,7 +35,7 @@ use crate::route::{Key, Router};
 use crate::ty::{Node, NodeType, Type, Value};
 
 /// What a `def` asks the graph to build: a tree whose leaves are bindings,
-/// literals and parameters, and whose inner nodes are lifts, snapshots and
+/// literals and parameters, and whose inner nodes are combinators and
 /// `defgraph` calls. A hold can only be the root.
 #[derive(Debug)]
 pub enum Def {
@@ -44,6 +44,12 @@ pub enum Def {
     /// A function of each of a stream's events and the values of cells: a
     /// `snapshot`, or a `map` if there are none.
     Snapshot(Func, Box<Def>, Vec<Def>),
+    /// The events of a stream that a function of each, and of the values of
+    /// cells, says to keep.
+    Filter(Func, Box<Def>, Vec<Def>),
+    /// The events of two streams, with a function to make one of two that
+    /// are simultaneous.
+    Merge(Func, Box<Def>, Box<Def>),
     /// A stream held in a cell.
     Hold(Box<Def>, Initial),
     /// A `defgraph` called with arguments: each is built once, and the
@@ -80,11 +86,11 @@ impl Initial {
 }
 
 impl Def {
-    /// Builds the definition's node: one for each lift or snapshot, its
-    /// function and each literal in it, and none for a binding it names. The
-    /// nodes under the top one are plain, with no binding's switch: nothing names them, so
-    /// nothing redefines them. It borrows the definition, which a command
-    /// holds behind an `Rc`.
+    /// Builds the definition's node: one for each combinator, or two for a
+    /// merge, its function and each literal in it, and none for a binding it
+    /// names. The nodes under the top one are plain, with no binding's switch:
+    /// nothing names them, so nothing redefines them. It borrows the
+    /// definition, which a command holds behind an `Rc`.
     pub fn build(&self, b: &mut BuildContext) -> Node {
         self.build_with(b, &[])
     }
@@ -113,11 +119,20 @@ impl Def {
                 Node::Cell(lift(b, func, &args))
             }
             Def::Snapshot(func, stream, cells) => {
+                let call = |args: Vec<Value>, func: &Func| Some(func.call(&args));
+                Node::Stream(over_events(b, params, (func, stream, cells), call))
+            }
+            Def::Filter(func, stream, cells) => {
+                let keep = |mut args: Vec<Value>, func: &Func| {
+                    func.call(&args).bool().then(|| args.swap_remove(0))
+                };
+                Node::Stream(over_events(b, params, (func, stream, cells), keep))
+            }
+            Def::Merge(func, left, right) => {
                 let func = b.constant(func.clone());
-                let stream = stream.build_with(b, params).stream();
-                let cells = build_all(b, cells, params);
-                let cells: Vec<_> = cells.into_iter().map(Node::cell).collect();
-                Node::Stream(snapshot(b, func, stream, &cells))
+                let left = left.build_with(b, params).stream();
+                let right = right.build_with(b, params).stream();
+                Node::Stream(merge(b, func, left, right))
             }
             Def::Hold(stream, initial) => {
                 let stream = stream.build_with(b, params).stream();
@@ -162,58 +177,93 @@ fn lift(b: &mut BuildContext, func: Cell<Func>, args: &[Cell<Value>]) -> Cell<Va
     }
 }
 
-/// The function in `func` over each event and the values the cells had at
-/// the start of its transaction: one node, which only the stream fires.
+/// What `fire` makes, if anything, of each event of a stream and the values
+/// the cells had at the start of its transaction, which it's given with the
+/// function: one node, which only the stream fires, and the function's.
+///
 /// Portia's `snapshot` reads one cell and is no node of its own, so this
 /// chains one for each cell, gathering the values, and a last for the
 /// function.
-fn snapshot(
+fn over_events(
     b: &mut BuildContext,
-    func: Cell<Func>,
-    stream: Shared<Value>,
-    cells: &[Cell<Value>],
+    params: &[Node],
+    (func, stream, cells): (&Func, &Def, &[Def]),
+    fire: impl Fn(Vec<Value>, &Func) -> Option<Value> + 'static,
 ) -> Shared<Value> {
     fn gather(mut args: Vec<Value>, value: &Value) -> Vec<Value> {
         args.push(value.clone());
         args
     }
-    let call = |args: Vec<Value>, func: &Func| func.call(&args);
-    let args = stream.map(|event| vec![event]);
+    let func = b.constant(func.clone());
+    let args = stream
+        .build_with(b, params)
+        .stream()
+        .map(|event| vec![event]);
+    let cells = build_all(b, cells, params);
+    let cells: Vec<_> = cells.into_iter().map(Node::cell).collect();
     match *cells {
-        [] => args.snapshot(func, call).share(b),
-        [c1] => args.snapshot(c1, gather).snapshot(func, call).share(b),
-        [c1, c2] => args
-            .snapshot(c1, gather)
-            .snapshot(c2, gather)
-            .snapshot(func, call)
-            .share(b),
-        [c1, c2, c3] => args
-            .snapshot(c1, gather)
-            .snapshot(c2, gather)
-            .snapshot(c3, gather)
-            .snapshot(func, call)
-            .share(b),
-        [c1, c2, c3, c4] => args
-            .snapshot(c1, gather)
-            .snapshot(c2, gather)
-            .snapshot(c3, gather)
-            .snapshot(c4, gather)
-            .snapshot(func, call)
-            .share(b),
-        [c1, c2, c3, c4, c5] => args
-            .snapshot(c1, gather)
-            .snapshot(c2, gather)
-            .snapshot(c3, gather)
-            .snapshot(c4, gather)
-            .snapshot(c5, gather)
-            .snapshot(func, call)
-            .share(b),
+        [] => fired(b, args, func, fire),
+        [c1] => fired(b, args.snapshot(c1, gather), func, fire),
+        [c1, c2] => {
+            let args = args.snapshot(c1, gather).snapshot(c2, gather);
+            fired(b, args, func, fire)
+        }
+        [c1, c2, c3] => {
+            let args = args.snapshot(c1, gather).snapshot(c2, gather);
+            fired(b, args.snapshot(c3, gather), func, fire)
+        }
+        [c1, c2, c3, c4] => {
+            let args = args.snapshot(c1, gather).snapshot(c2, gather);
+            let args = args.snapshot(c3, gather).snapshot(c4, gather);
+            fired(b, args, func, fire)
+        }
+        [c1, c2, c3, c4, c5] => {
+            let args = args.snapshot(c1, gather).snapshot(c2, gather);
+            let args = args.snapshot(c3, gather).snapshot(c4, gather);
+            fired(b, args.snapshot(c5, gather), func, fire)
+        }
         #[expect(
             clippy::unreachable,
-            reason = "the checks give a snapshot at most five cells, and a map none"
+            reason = "the checks give a snapshot or a filter at most five cells, and a map none"
         )]
-        _ => unreachable!("portia-repl: a snapshot of {} cells", cells.len()),
+        _ => unreachable!("portia-repl: a function of {} cells", cells.len()),
     }
+}
+
+/// The end of a chain that gathers a function's arguments: the node.
+fn fired(
+    b: &mut BuildContext,
+    args: impl Source<Event = Vec<Value>> + 'static,
+    func: Cell<Func>,
+    fire: impl Fn(Vec<Value>, &Func) -> Option<Value> + 'static,
+) -> Shared<Value> {
+    args.snapshot(func, fire).filter_map(|fired| fired).share(b)
+}
+
+/// The events of both streams, and one from the function in `func` where
+/// both fire: three nodes, with the function's. Portia's `merge` can't read
+/// a cell, so it only pairs what's simultaneous, and a snapshot of the
+/// function, in the node that shares the result, does the rest.
+fn merge(
+    b: &mut BuildContext,
+    func: Cell<Func>,
+    left: Shared<Value>,
+    right: Shared<Value>,
+) -> Shared<Value> {
+    let right = right.map(|event| vec![event]);
+    left.map(|event| vec![event])
+        .merge(b, right, |mut both, right| {
+            both.extend(right);
+            both
+        })
+        .snapshot(func, |mut events, func: &Func| {
+            if events.len() == 1 {
+                events.swap_remove(0)
+            } else {
+                func.call(&events)
+            }
+        })
+        .share(b)
 }
 
 /// An event of the root construct, with what [`Env`] records of it.

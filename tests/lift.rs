@@ -132,11 +132,11 @@ fn each_refusal_of_a_lift_touches_nothing() {
             // A fn lives only in a combinator's function slot.
             (
                 "(def w (fn [a] a))",
-                &["error: a fn can only be the function of a lift, a map or a snapshot"],
+                &["error: a fn can only be the function of a lift, map, snapshot, filter or merge"],
             ),
             (
                 "(def w (lift (fn [a] (fn [b] b)) x))",
-                &["error: a fn can only be the function of a lift, a map or a snapshot"],
+                &["error: a fn can only be the function of a lift, map, snapshot, filter or merge"],
             ),
             (
                 "(def w (lift add x))",

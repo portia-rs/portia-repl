@@ -16,6 +16,8 @@
 //! | `(def y (lift (fn [a] (add a (mul a 2))) x))` | Bind `y` to a lift: a function of values, over cells. Its cells can be bindings, literals, lifts and defgraph calls. |
 //! | `(def t (map (fn [e] (mul e 2)) s))` | Bind `t` to a function of each event of `s`. |
 //! | `(def t (snapshot (fn [e a] (add e a)) s x))` | The same, with the value of the cell `x` as well. |
+//! | `(def t (filter (fn [e] (gt e 0)) s))` | Bind `t` to the events of `s` its function keeps. It can read cells, as a snapshot does. |
+//! | `(def u (merge (fn [a b] (add a b)) s t))` | Bind `u` to the events of both, with its function where both fire. |
 //! | `(def c (hold s 0))` | Bind `c` to a cell of the latest event of `s`, starting at `0`. |
 //! | `(def c (hold t (sample c)))` | Redefine a hold and keep its value; `(default c)` resets it to where it started. |
 //! | `(def y x)` | Bind `y` to an existing binding, or to a literal. |
