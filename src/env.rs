@@ -98,8 +98,7 @@ pub struct Binding {
 /// How a binding changes once it's made.
 #[derive(Clone, Copy, Trace)]
 pub enum Kind {
-    /// `set` sends to it if it's a cell, and `send` if it's a stream,
-    /// routed by its key.
+    /// `send` sends to it, routed by its key.
     Input(Key),
     /// Its timer sends to it.
     Tick(Input<i64>),

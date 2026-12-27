@@ -1,4 +1,4 @@
-//! Step 2: a static REPL. `input`, `def` of new names, `set`, `watch` and
+//! Step 2: a static REPL. `input`, `def` of new names, `send`, `watch` and
 //! `graph`, and the first three checks of `def`.
 
 mod common;
@@ -7,18 +7,19 @@ use common::{listing, transcript};
 use portia_repl::Repl;
 
 #[test]
-fn a_diamond_prints_one_correct_update_per_set() {
+fn a_diamond_prints_one_correct_update_per_send() {
     let mut repl = Repl::new();
     transcript(
         &mut repl,
         &[
-            ("(input a 1)", &[]),
+            ("(input a-in Int)", &[]),
+            ("(def a (hold a-in 1))", &[]),
             ("(def b (lift (fn [a] (add a a)) a))", &[]),
             ("(def c (lift (fn [a b] (mul a b)) a b))", &[]),
             ("(watch c)", &["c = 2"]),
-            ("(set a 2)", &["c = 8"]),
-            ("(set a 3)", &["c = 18"]),
-            ("(set a -1)", &["c = 2"]),
+            ("(send a-in 2)", &["c = 8"]),
+            ("(send a-in 3)", &["c = 18"]),
+            ("(send a-in -1)", &["c = 2"]),
         ],
     );
 }
@@ -27,7 +28,8 @@ fn a_diamond_prints_one_correct_update_per_set() {
 fn an_ill_typed_def_is_rejected_and_leaves_the_graph_unchanged() {
     let mut repl = Repl::new();
     for line in [
-        "(input a 1)",
+        "(input a-in Int)",
+        "(def a (hold a-in 1))",
         "(def b (lift (fn [a] (add a a)) a))",
         "(def c (lift (fn [a b] (mul a b)) a b))",
         "(watch c)",
@@ -49,7 +51,7 @@ fn an_ill_typed_def_is_rejected_and_leaves_the_graph_unchanged() {
         &mut repl,
         &[
             ("(watch d)", &["error: no binding named d"]),
-            ("(set a 2)", &["c = 8"]),
+            ("(send a-in 2)", &["c = 8"]),
         ],
     );
 }
@@ -57,7 +59,12 @@ fn an_ill_typed_def_is_rejected_and_leaves_the_graph_unchanged() {
 #[test]
 fn each_check_rejects_before_the_graph_is_touched() {
     let mut repl = Repl::new();
-    for line in ["(input a 1)", "(input p true)"] {
+    for line in [
+        "(input a-in Int)",
+        "(def a (hold a-in 1))",
+        "(input p-in Bool)",
+        "(def p (hold p-in true))",
+    ] {
         repl.run(line);
     }
     let nodes = repl.live_nodes();
@@ -97,8 +104,8 @@ fn each_check_rejects_before_the_graph_is_touched() {
                 &["error: no binding named q"],
             ),
             (
-                "(def a (lift (fn [a] (add a 1)) a))",
-                &["error: a is an input, and an input cannot be redefined"],
+                "(def a-in (lift (fn [a] (add a 1)) a))",
+                &["error: a-in is an input, and an input cannot be redefined"],
             ),
             (
                 "(def 3 (lift (fn [a] (add a 1)) a))",
@@ -114,33 +121,48 @@ fn each_check_rejects_before_the_graph_is_touched() {
                 &["error: [a] is not an expression"],
             ),
             ("(def true p)", &["error: true cannot be a name"]),
-            ("(input a 2)", &["error: a is already bound"]),
+            ("(input a Int)", &["error: a is already bound"]),
             (
                 "(input z nope)",
-                &["error: nope is not a type or a literal"],
+                &["error: nope is not a type: an input is a stream of Int, Bool or Str"],
+            ),
+            // An input used to be a cell, with a literal for its type.
+            (
+                "(input z 0)",
+                &["error: 0 is not a type: an input is a stream of Int, Bool or Str"],
             ),
         ],
     );
     assert_eq!(repl.live_nodes(), nodes);
     assert_eq!(
         listing(&mut repl),
-        ["a : Int = (input 1)", "p : Bool = (input true)"]
+        [
+            "a-in : Stream Int = (input Int)",
+            "a : Cell Int = (hold a-in 1)",
+            "p-in : Stream Bool = (input Bool)",
+            "p : Cell Bool = (hold p-in true)"
+        ]
     );
 }
 
 #[test]
-fn set_is_checked_against_the_input_s_type() {
+fn send_is_checked_against_the_input_s_type() {
     let mut repl = Repl::new();
     transcript(
         &mut repl,
         &[
-            ("(input a 5)", &[]),
+            ("(input a-in Int)", &[]),
+            ("(def a (hold a-in 5))", &[]),
             ("(def b (lift (fn [a] (neg a)) a))", &[]),
             ("(watch b)", &["b = -5"]),
-            ("(set a true)", &["error: a is Int, and true is Bool"]),
-            ("(set b 4)", &["error: b is not an input"]),
-            ("(set q 4)", &["error: no binding named q"]),
-            ("(set a 4)", &["b = -4"]),
+            (
+                "(send a-in true)",
+                &["error: a-in is Stream Int, and true is Bool"],
+            ),
+            ("(send b 4)", &["error: b is not an input"]),
+            ("(send a 4)", &["error: a is not an input"]),
+            ("(send q 4)", &["error: no binding named q"]),
+            ("(send a-in 4)", &["b = -4"]),
         ],
     );
 }
@@ -148,8 +170,16 @@ fn set_is_checked_against_the_input_s_type() {
 #[test]
 fn every_function_in_the_registry_computes_what_it_says() {
     let mut repl = Repl::new();
-    let mut lines = vec!["(input x 7)".to_string(), "(input y 3)".to_string()];
-    lines.extend(["(input p true)", "(input q false)"].map(String::from));
+    let lines = [
+        "(input x-in Int)",
+        "(def x (hold x-in 7))",
+        "(input y-in Int)",
+        "(def y (hold y-in 3))",
+        "(input p-in Bool)",
+        "(def p (hold p-in true))",
+        "(input q-in Bool)",
+        "(def q (hold q-in false))",
+    ];
     let defs = [
         ("add", "add x y", "10"),
         ("sub", "sub x y", "4"),
@@ -175,9 +205,9 @@ fn every_function_in_the_registry_computes_what_it_says() {
         ("wrap", "add 9223372036854775807 1", "-9223372036854775808"),
     ];
     for line in lines {
-        repl.run(&line);
+        repl.run(line);
     }
-    // Each is a lift over every input, whichever its body reads.
+    // Each is a lift over all four cells, whichever its body reads.
     for (name, def, value) in defs {
         assert_eq!(
             repl.run(&format!(
@@ -198,18 +228,24 @@ fn an_alias_follows_its_binding() {
     transcript(
         &mut repl,
         &[
-            ("(input a 1)", &[]),
+            ("(input a-in Int)", &[]),
+            ("(def a (hold a-in 1))", &[]),
             ("(def b a)", &[]),
             ("(def k 5)", &[]),
             ("(watch b)", &["b = 1"]),
             ("(watch k)", &["k = 5"]),
             ("(watch k)", &["error: already watching k"]),
-            ("(set a 2)", &["b = 2"]),
+            ("(send a-in 2)", &["b = 2"]),
         ],
     );
     assert_eq!(
         listing(&mut repl),
-        ["a : Int = (input 1)", "b : Int = a", "k : Int = 5"]
+        [
+            "a-in : Stream Int = (input Int)",
+            "a : Cell Int = (hold a-in 1)",
+            "b : Cell Int = a",
+            "k : Cell Int = 5"
+        ]
     );
 }
 
@@ -268,8 +304,10 @@ fn comments_and_blank_lines_print_nothing_and_nonsense_is_an_error() {
 fn div_and_mod_put_a_back_together() {
     let mut repl = Repl::new();
     for line in [
-        "(input a 0)",
-        "(input n 1)",
+        "(input a-in Int)",
+        "(def a (hold a-in 0))",
+        "(input n-in Int)",
+        "(def n (hold n-in 1))",
         "(def back (lift (fn [n a] (add (mul n (div a n)) (mod a n))) n a))",
         "(def same (lift (fn [back a] (eq back a)) back a))",
         "(def rem-ok (lift (fn [a n] (not (gt 0 (mod a n)))) a n))",
@@ -279,9 +317,9 @@ fn div_and_mod_put_a_back_together() {
     }
     assert_eq!(repl.run("(watch ok)"), ["ok = true"]);
     for n in [-3, -2, -1, 1, 2, 3] {
-        repl.run(&format!("(set n {n})"));
+        repl.run(&format!("(send n-in {n})"));
         for a in -10..=10 {
-            let printed = repl.run(&format!("(set a {a})"));
+            let printed = repl.run(&format!("(send a-in {a})"));
             assert_eq!(printed, ["ok = true"], "a = {a}, n = {n}");
         }
     }
@@ -293,19 +331,20 @@ fn unwatch_stops_one_watch_and_leaves_the_binding() {
     transcript(
         &mut repl,
         &[
-            ("(input a 1)", &[]),
+            ("(input a-in Int)", &[]),
+            ("(def a (hold a-in 1))", &[]),
             ("(def b (lift (fn [a] (add a 1)) a))", &[]),
             ("(watch a)", &["a = 1"]),
             ("(watch b)", &["b = 2"]),
             ("(unwatch b)", &[]),
-            ("(set a 2)", &["a = 2"]),
+            ("(send a-in 2)", &["a = 2"]),
             ("(unwatch b)", &["error: not watching b"]),
             ("(unwatch q)", &["error: no binding named q"]),
             ("(watch b)", &["b = 3"]),
-            ("(set a 3)", &["a = 3", "b = 4"]),
+            ("(send a-in 3)", &["a = 3", "b = 4"]),
             ("(unwatch a)", &[]),
             ("(unwatch b)", &[]),
-            ("(set a 4)", &[]),
+            ("(send a-in 4)", &[]),
             // The bindings are still there, and still compute.
             ("(def b (lift (fn [a] (mul a 10)) a))", &[]),
             ("(watch b)", &["b = 40"]),

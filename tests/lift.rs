@@ -13,7 +13,8 @@ fn every_graph_expression_can_be_a_cell() {
     transcript(
         &mut repl,
         &[
-            ("(input x 2)", &[]),
+            ("(input x-in Int)", &[]),
+            ("(def x (hold x-in 2))", &[]),
             ("(defgraph twice [a] (lift (fn [a] (add a a)) a))", &[]),
             // A binding, a literal, a lift and a defgraph's call.
             (
@@ -21,7 +22,7 @@ fn every_graph_expression_can_be_a_cell() {
                 &[],
             ),
             ("(watch y)", &["y = 22"]),
-            ("(set x 3)", &["y = 33"]),
+            ("(send x-in 3)", &["y = 33"]),
         ],
     );
 }
@@ -32,13 +33,14 @@ fn a_lift_takes_up_to_five_cells() {
     transcript(
         &mut repl,
         &[
-            ("(input x 1)", &[]),
+            ("(input x-in Int)", &[]),
+            ("(def x (hold x-in 1))", &[]),
             (
                 "(def five (lift (fn [a b c d e] (add a (add b (add c (add d e))))) x x x x x))",
                 &[],
             ),
             ("(watch five)", &["five = 5"]),
-            ("(set x 2)", &["five = 10"]),
+            ("(send x-in 2)", &["five = 10"]),
         ],
     );
 }
@@ -49,13 +51,15 @@ fn a_parameter_may_share_a_binding_s_name_and_means_its_cell() {
     transcript(
         &mut repl,
         &[
-            ("(input x 1)", &[]),
-            ("(input y 100)", &[]),
+            ("(input x-in Int)", &[]),
+            ("(def x (hold x-in 1))", &[]),
+            ("(input y-in Int)", &[]),
+            ("(def y (hold y-in 100))", &[]),
             ("(def z (lift (fn [x] (add x 1)) y))", &[]),
             ("(def same (lift (fn [x] x) x))", &[]),
             ("(watch z)", &["z = 101"]),
             ("(watch same)", &["same = 1"]),
-            ("(set x 2)", &["same = 2"]),
+            ("(send x-in 2)", &["same = 2"]),
         ],
     );
 }
@@ -66,14 +70,16 @@ fn a_body_s_overloads_resolve_from_its_cells_types() {
     transcript(
         &mut repl,
         &[
-            ("(input n 3)", &[]),
-            ("(input s \"a\")", &[]),
+            ("(input n-in Int)", &[]),
+            ("(def n (hold n-in 3))", &[]),
+            ("(input s-in Str)", &[]),
+            ("(def s (hold s-in \"a\"))", &[]),
             (
                 "(def both (lift (fn [n s] (and (eq n 3) (eq s \"a\"))) n s))",
                 &[],
             ),
             ("(watch both)", &["both = true"]),
-            ("(set s \"b\")", &["both = false"]),
+            ("(send s-in \"b\")", &["both = false"]),
         ],
     );
 }
@@ -82,8 +88,10 @@ fn a_body_s_overloads_resolve_from_its_cells_types() {
 fn each_refusal_of_a_lift_touches_nothing() {
     let mut repl = Repl::new();
     for line in [
-        "(input x 1)",
-        "(input z 2)",
+        "(input x-in Int)",
+        "(def x (hold x-in 1))",
+        "(input z-in Int)",
+        "(def z (hold z-in 2))",
         "(defgraph twice [a] (lift (fn [a] (add a a)) a))",
         "(def y (lift (fn [a] (add a 1)) x))",
         "(watch y)",
@@ -171,19 +179,15 @@ fn each_refusal_of_a_lift_touches_nothing() {
             // A redefinition is refused the same way, and keeps its type.
             (
                 "(def y (lift (fn [a] (eq a 1)) x))",
-                &["error: y is Int, and (lift (fn [a] (eq a 1)) x) is Bool"],
+                &["error: y is Cell Int, and (lift (fn [a] (eq a 1)) x) is Cell Bool"],
             ),
             (
                 "(def lift 1)",
                 &["error: lift is a form, and cannot be a name"],
             ),
-            (
-                "(input fn 1)",
-                &["error: fn is a form, and cannot be a name"],
-            ),
         ],
     );
     assert_eq!(listing(&mut repl), before);
     assert_eq!(repl.live_nodes(), nodes);
-    transcript(&mut repl, &[("(set x 2)", &["y = 3"])]);
+    transcript(&mut repl, &[("(send x-in 2)", &["y = 3"])]);
 }

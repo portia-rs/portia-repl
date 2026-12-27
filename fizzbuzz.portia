@@ -1,16 +1,16 @@
 ; FizzBuzz, fed by hand first.
-(input in 1)
+(input in Int)
 (tick t 1000)
-(def x in)
+(def x (hold in 1))
 (defgraph word-for-mod-n [x n word] (lift (fn [x n word] (if (eq (mod x n) 0) word "")) x n word))
 (def fizz (word-for-mod-n x 3 "Fizz"))
 (def buzz (word-for-mod-n x 5 "Buzz"))
 (def words (lift (fn [fizz buzz] (cat fizz buzz)) fizz buzz))
 (def out (lift (fn [words x] (if (eq words "") (str x) words)) words x))
 (watch out)
-(set in 3)
-(set in 10)
-(set in 30)
+(send in 3)
+(send in 10)
+(send in 30)
 ; Hand it to the timer.
 (def x t)
 ; Splash on multiples of 7: one more call, and words redefined.

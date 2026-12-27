@@ -7,12 +7,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::check::{self, Checked, cycle, fresh, literal_of, lookup, params_of, shape, uses};
-use crate::env::{Binding, Env, Graphdef, Kind};
+use crate::env::{Env, Graphdef, Kind};
 use crate::graph::{Command, Effect};
 use crate::read::{Form, read};
 use crate::registry;
-use crate::route::Key;
-use crate::ty::{NodeType, Type, Value};
+use crate::ty::{Type, Value};
 
 mod commands;
 
@@ -49,25 +48,20 @@ pub(crate) enum Step {
     Say(Vec<String>),
 }
 
-/// `(input s Int)`: a new input stream of that type. Or `(input x 0)`: a
-/// new input cell, whose type is the literal's.
-fn input(env: &Env, name: &Form, start: &Form) -> Checked<Step> {
+/// `(input s Int)`: a new input stream of that type.
+fn input(env: &Env, name: &Form, ty: &Form) -> Checked<Step> {
     let name = fresh(env, name)?.to_string();
-    if let Form::Symbol(ty) = start {
-        let ty = Type::named(ty).ok_or_else(|| format!("{ty} is not a type or a literal"))?;
-        let shown = format!("(input {ty})");
-        return Ok(Step::Send(Command::InputStream { name, ty, shown }));
-    }
-    let literal = literal_of(start)?;
-    let shown = format!("(input {literal})");
-    Ok(Step::Send(Command::Input {
-        name,
-        literal,
-        shown,
-    }))
+    let named = match ty {
+        Form::Symbol(ty) => Type::named(ty),
+        _ => None,
+    };
+    let ty = named
+        .ok_or_else(|| format!("{ty} is not a type: an input is a stream of Int, Bool or Str"))?;
+    let shown = format!("(input {ty})");
+    Ok(Step::Send(Command::Input { name, ty, shown }))
 }
 
-/// `(tick t 1000)`: an `Int` input that a timer sets to 1, 2, 3, ...,
+/// `(tick t 1000)`: an `Int` cell that a timer sets to 1, 2, 3, ...,
 /// one every 1000 ms, starting at 0.
 fn tick(env: &Env, name: &Form, period: &Form) -> Checked<Step> {
     let name = fresh(env, name)?.to_string();
@@ -158,50 +152,21 @@ fn defgraph(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step>
     })))
 }
 
-/// `(set x 5)`: a value for an input cell.
-fn set(env: &Env, name: &Form, literal: &Form) -> Checked<Step> {
-    let (binding, key) = input_of(env, name)?;
-    match binding.ty {
-        NodeType::Cell(ty) => value_for(binding, key, ty, literal),
-        NodeType::Stream(_) => Err(format!(
-            "{name} is a stream, and set is for cells: use (send {name} {literal})"
-        )),
-    }
-}
-
-/// `(send s 5)`: an event for an input stream.
+/// `(send s 5)`: an event for an input stream, routed to it by its key.
 fn send(env: &Env, name: &Form, literal: &Form) -> Checked<Step> {
-    let (binding, key) = input_of(env, name)?;
-    match binding.ty {
-        NodeType::Stream(ty) => value_for(binding, key, ty, literal),
-        NodeType::Cell(_) => Err(format!(
-            "{name} is a cell, and send is for streams: use (set {name} {literal})"
-        )),
-    }
-}
-
-/// The input a form names, and its key.
-fn input_of<'e>(env: &'e Env, name: &Form) -> Checked<(&'e Binding, Key)> {
     let binding = lookup(env, name)?;
-    match binding.kind {
-        Kind::Input(key) => Ok((binding, key)),
-        Kind::Tick(_) => Err(format!("{name} is a tick, which its timer sets")),
-        Kind::Defined(_) => Err(format!("{name} is not an input")),
-    }
-}
-
-/// A literal for an input that carries `ty`, routed to it by its key.
-fn value_for(input: &Binding, key: Key, ty: Type, literal: &Form) -> Checked<Step> {
+    let name = &binding.name;
+    let key = match binding.kind {
+        Kind::Input(key) => key,
+        Kind::Tick(_) => return Err(format!("{name} is a tick, which its timer sets")),
+        Kind::Defined(_) => return Err(format!("{name} is not an input")),
+    };
+    let ty = binding.ty;
     let literal = literal_of(literal)?;
-    if literal.ty() != ty {
-        return Err(format!(
-            "{} is {}, and {literal} is {}",
-            input.name,
-            input.ty,
-            literal.ty()
-        ));
+    if literal.ty() != ty.carries() {
+        return Err(format!("{name} is {ty}, and {literal} is {}", literal.ty()));
     }
-    Ok(Step::Send(Command::Set { key, literal }))
+    Ok(Step::Send(Command::Send { key, literal }))
 }
 
 /// `(watch y)`: prints `y = value` now and at every step of a cell, and at

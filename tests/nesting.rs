@@ -47,7 +47,8 @@ fn a_nested_definition_prints_what_the_hand_wired_one_does() {
 #[test]
 fn a_nested_lift_costs_its_cell_and_no_binding() {
     let mut repl = Repl::new();
-    repl.run("(input a 1)");
+    repl.run("(input a-in Int)");
+    repl.run("(def a (hold a-in 1))");
     // A body of any depth is one lift and its function, and the four nodes
     // of `x`'s binding.
     let start = repl.live_nodes();
@@ -70,7 +71,8 @@ fn a_nested_definition_left_behind_is_collected_whole() {
     // Each definition of `b` is lifts of lifts, so a redefinition leaves
     // inner cells behind as well as the one its binding read.
     for line in [
-        "(input a 1)",
+        "(input a-in Int)",
+        "(def a (hold a-in 1))",
         "(def b (lift (fn [m] (add m 1)) (lift (fn [a] (mul a 3)) a)))",
         "(def c (lift (fn [b] (mul b 2)) b))",
     ] {
@@ -93,7 +95,8 @@ fn a_nested_definition_left_behind_is_collected_whole() {
 fn a_check_inside_a_nested_call_names_that_call_and_touches_nothing() {
     let mut repl = Repl::new();
     for line in [
-        "(input a 1)",
+        "(input a-in Int)",
+        "(def a (hold a-in 1))",
         "(def b (lift (fn [a] (add a 1)) a))",
         "(watch b)",
     ] {
@@ -140,20 +143,21 @@ fn a_check_inside_a_nested_call_names_that_call_and_touches_nothing() {
             ),
             (
                 "(def b (lift (fn [a] (str (add a 1))) a))",
-                &["error: b is Int, and (lift (fn [a] (str (add a 1))) a) is Str"],
+                &["error: b is Cell Int, and (lift (fn [a] (str (add a 1))) a) is Cell Str"],
             ),
         ],
     );
     assert_eq!(listing(&mut repl), before);
     assert_eq!(repl.live_nodes(), nodes);
-    transcript(&mut repl, &[("(set a 2)", &["b = 3"])]);
+    transcript(&mut repl, &[("(send a-in 2)", &["b = 3"])]);
 }
 
 #[test]
 fn the_cycle_check_sees_a_binding_named_at_any_depth() {
     let mut repl = Repl::new();
     for line in [
-        "(input a 1)",
+        "(input a-in Int)",
+        "(def a (hold a-in 1))",
         "(def x (lift (fn [a] (add a 1)) a))",
         "(def y (lift (fn [x] (mul x 2)) x))",
     ] {
@@ -216,10 +220,10 @@ fn graph_prints_a_nested_definition_back() {
     assert_eq!(
         listing(&mut repl),
         [
-            "t : Int = (tick 1000)",
-            "splash : Str = (lift (fn [t] (if (eq (mod t 7) 0) \"Splash\" \"\")) t)",
-            "n : Int = (lift (fn [t] (add (mul t 2) 1)) t)",
-            "times-two-plus-1 : Int = (lift (fn [t] (add (mul t 2) 1)) t)",
+            "t : Cell Int = (tick 1000)",
+            "splash : Cell Str = (lift (fn [t] (if (eq (mod t 7) 0) \"Splash\" \"\")) t)",
+            "n : Cell Int = (lift (fn [t] (add (mul t 2) 1)) t)",
+            "times-two-plus-1 : Cell Int = (lift (fn [t] (add (mul t 2) 1)) t)",
         ]
     );
 }

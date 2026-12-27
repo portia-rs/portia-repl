@@ -42,8 +42,8 @@ fn a_hold_has_its_stream_s_type() {
         listing(&mut repl)[1..],
         [
             "s : Stream Str = (input Str)",
-            "c : Str = (hold s \"\")",
-            "d : Str = (hold (same s) \"d\")",
+            "c : Cell Str = (hold s \"\")",
+            "d : Cell Str = (hold (same s) \"d\")",
         ]
     );
 }
@@ -109,7 +109,8 @@ fn each_refusal_of_a_hold_touches_nothing() {
     let mut repl = Repl::new();
     for line in [
         "(input s Int)",
-        "(input x 0)",
+        "(input x-in Int)",
+        "(def x (hold x-in 0))",
         "(defgraph same [a] a)",
         "(def c (hold s 0))",
         "(watch c)",

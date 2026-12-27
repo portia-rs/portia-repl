@@ -67,8 +67,8 @@ fn lists_nest() {
 #[test]
 fn a_string_holds_spaces_parentheses_and_semicolons() {
     assert_eq!(
-        one("(set s \"Fizz (Buzz); x\")"),
-        list(&[symbol("set"), symbol("s"), string("Fizz (Buzz); x")])
+        one("(send s \"Fizz (Buzz); x\")"),
+        list(&[symbol("send"), symbol("s"), string("Fizz (Buzz); x")])
     );
 }
 
@@ -102,7 +102,7 @@ fn malformed_lines_are_errors() {
     assert_eq!(read("(watch x))"), Err("a ) closes nothing".to_string()));
     assert_eq!(read(")"), Err("a ) closes nothing".to_string()));
     assert_eq!(
-        read("(set s \"hi)"),
+        read("(send s \"hi)"),
         Err("a string is not closed".to_string())
     );
     assert_eq!(

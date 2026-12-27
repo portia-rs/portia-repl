@@ -13,7 +13,7 @@
 //! stream, which a listener buffers for the REPL.
 //!
 //! Each binding that changes after it's made selects its own key from the
-//! router: an input's selects its values, and a defined binding's its
+//! router: an input's selects its events, and a defined binding's its
 //! redefinitions. A defined binding's node is a switch over a hold of its
 //! current definition: a `switch_cell` over a cell of cells, or a shared
 //! `switch_stream` over a cell of streams. The hold is fed by a construct
@@ -155,19 +155,13 @@ fn lift(b: &mut BuildContext, func: Cell<Func>, args: &[Cell<Value>]) -> Cell<Va
 /// An event of the root construct, with what [`Env`] records of it.
 #[derive(Debug)]
 pub enum Command {
-    /// An input cell starting at the literal.
-    Input {
-        name: String,
-        literal: Value,
-        shown: String,
-    },
     /// An input stream of the type.
-    InputStream {
+    Input {
         name: String,
         ty: Type,
         shown: String,
     },
-    /// An `Int` input starting at 0, whose timer the REPL starts.
+    /// An `Int` cell starting at 0, whose timer the REPL starts.
     Tick {
         name: String,
         shown: String,
@@ -181,8 +175,8 @@ pub enum Command {
         shown: String,
         uses: Vec<String>,
     },
-    /// A value for the input whose key this is, a cell's or a stream's.
-    Set { key: Key, literal: Value },
+    /// An event for the input whose key this is.
+    Send { key: Key, literal: Value },
     /// A new definition for the defined binding whose key this is.
     Redefine {
         name: String,
@@ -204,7 +198,7 @@ impl Command {
     /// exists.
     fn key(&self) -> Option<Key> {
         match self {
-            Command::Set { key, .. } | Command::Redefine { key, .. } => Some(*key),
+            Command::Send { key, .. } | Command::Redefine { key, .. } => Some(*key),
             _ => None,
         }
     }
@@ -297,7 +291,7 @@ impl Default for Graph {
 
 /// The root construct's closure: what a command makes, what `Env` records
 /// of it, and what it asks the REPL to do: start a tick's timer, or add or
-/// remove a watch's listener. A set makes nothing here; its input's select
+/// remove a watch's listener. A send makes nothing here; its input's select
 /// takes it.
 fn make(
     b: &mut BuildContext,
@@ -314,17 +308,7 @@ fn make(
         uses,
     };
     let change = match command {
-        Command::Input {
-            name,
-            literal,
-            shown,
-        } => {
-            let (key, sets) = router.select_fresh(b);
-            let node = Node::Cell(sets.filter_map(sent).hold(b, literal.clone()));
-            let ty = NodeType::Cell(literal.ty());
-            Change::Bind(binding(name, ty, node, Kind::Input(key), shown, Vec::new()))
-        }
-        Command::InputStream { name, ty, shown } => {
+        Command::Input { name, ty, shown } => {
             let (key, sends) = router.select_fresh(b);
             let node = Node::Stream(sends.filter_map(sent).share(b));
             let ty = NodeType::Stream(*ty);
@@ -362,7 +346,7 @@ fn make(
                 ..binding(name, *ty, node, Kind::Defined(key), shown, uses.clone())
             })
         }
-        Command::Set { .. } => return (None, None),
+        Command::Send { .. } => return (None, None),
         Command::Redefine {
             name,
             def,
@@ -398,7 +382,7 @@ fn make(
 )]
 fn sent(command: Rc<Command>) -> Option<Value> {
     match &*command {
-        Command::Set { literal, .. } => Some(literal.clone()),
+        Command::Send { literal, .. } => Some(literal.clone()),
         _ => None,
     }
 }

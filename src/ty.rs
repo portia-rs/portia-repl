@@ -68,11 +68,11 @@ impl NodeType {
     }
 }
 
-/// A cell as its value's type, `Int`, and a stream as `Stream Int`.
+/// As `Cell Int` or `Stream Int`.
 impl fmt::Display for NodeType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            NodeType::Cell(ty) => write!(f, "{ty}"),
+            NodeType::Cell(ty) => write!(f, "Cell {ty}"),
             NodeType::Stream(ty) => write!(f, "Stream {ty}"),
         }
     }

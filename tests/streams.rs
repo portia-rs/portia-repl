@@ -128,7 +128,8 @@ fn each_refusal_to_cross_between_cells_and_streams_touches_nothing() {
     let mut repl = Repl::new();
     for line in [
         "(input s Int)",
-        "(input x 0)",
+        "(input x-in Int)",
+        "(def x (hold x-in 0))",
         "(tick c 1000)",
         "(def t s)",
         "(def y (lift (fn [a] (add a 1)) x))",
@@ -143,15 +144,8 @@ fn each_refusal_to_cross_between_cells_and_streams_touches_nothing() {
     transcript(
         &mut repl,
         &[
-            // `send` is for streams, and `set` for cells.
-            (
-                "(send x 1)",
-                &["error: x is a cell, and send is for streams: use (set x 1)"],
-            ),
-            (
-                "(set s 1)",
-                &["error: s is a stream, and set is for cells: use (send s 1)"],
-            ),
+            // Only an input can be sent to.
+            ("(send x 1)", &["error: x is not an input"]),
             ("(send t 1)", &["error: t is not an input"]),
             ("(send c 1)", &["error: c is a tick, which its timer sets"]),
             ("(send q 1)", &["error: no binding named q"]),
@@ -161,9 +155,9 @@ fn each_refusal_to_cross_between_cells_and_streams_touches_nothing() {
             ),
             ("(send s x)", &["error: x is not a literal"]),
             // A binding stays what it is.
-            ("(def y s)", &["error: y is Int, and s is Stream Int"]),
-            ("(def t x)", &["error: t is Stream Int, and x is Int"]),
-            ("(def t 1)", &["error: t is Stream Int, and 1 is Int"]),
+            ("(def y s)", &["error: y is Cell Int, and s is Stream Int"]),
+            ("(def t x)", &["error: t is Stream Int, and x is Cell Int"]),
+            ("(def t 1)", &["error: t is Stream Int, and 1 is Cell Int"]),
             // A lift reads its cells' values, and a stream has none.
             (
                 "(def z (lift (fn [a] (add a 1)) s))",
@@ -183,7 +177,7 @@ fn each_refusal_to_cross_between_cells_and_streams_touches_nothing() {
             ),
             (
                 "(input z Float)",
-                &["error: Float is not a type or a literal"],
+                &["error: Float is not a type: an input is a stream of Int, Bool or Str"],
             ),
             ("(input s Int)", &["error: s is already bound"]),
         ],
@@ -192,6 +186,6 @@ fn each_refusal_to_cross_between_cells_and_streams_touches_nothing() {
     assert_eq!(repl.live_nodes(), nodes);
     transcript(
         &mut repl,
-        &[("(send s 5)", &["t = 5"]), ("(set x 5)", &["y = 6"])],
+        &[("(send s 5)", &["t = 5"]), ("(send x-in 5)", &["y = 6"])],
     );
 }

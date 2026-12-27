@@ -13,7 +13,7 @@ use crate::registry::{self, Function};
 use crate::check::{Checked, signature};
 use crate::env::Env;
 
-use super::{Step, def, defgraph, graph, input, send, set, tick, unwatch, watch};
+use super::{Step, def, defgraph, graph, input, send, tick, unwatch, watch};
 
 /// A command, its help, and what runs it.
 pub(super) struct Spec {
@@ -34,19 +34,15 @@ const COMMANDS: &[Spec] = &[
     Spec {
         name: "input",
         usage: "(input name type)",
-        summary: "declare an input stream, or a cell with a literal for `type`",
+        summary: "declare an input stream",
         detail: &[
             "Declares an input stream named `name`, which carries values of `type`:",
             "`Int`, `Bool` or `Str`. It has no value until `(send name literal)`",
-            "sends it one, and then only for that instant.",
-            "",
-            "With a literal for `type`, it's a cell that starts at the literal and",
-            "has its type. `(set name literal)` gives it a new value. An input",
-            "cannot be redefined.",
+            "sends it one, and then only for that instant: a `hold` keeps its latest",
+            "value in a cell. An input cannot be redefined.",
             "",
             "    (input clicks Int)",
-            "    (input n 0)",
-            "    (input greeting \"hi\")",
+            "    (def n (hold clicks 0))",
         ],
         arity: (2, 2),
         run: |env, args| input(env, &args[0], &args[1]),
@@ -54,9 +50,9 @@ const COMMANDS: &[Spec] = &[
     Spec {
         name: "tick",
         usage: "(tick name ms)",
-        summary: "an `Int` input a timer counts up, one step every `ms`",
+        summary: "an `Int` cell a timer counts up, one step every `ms`",
         detail: &[
-            "Declares an `Int` input named `name` that starts at 0, and that a",
+            "Declares an `Int` cell named `name` that starts at 0, and that a",
             "timer sets to 1, 2, 3, ..., one every `ms` milliseconds, each step a",
             "transaction of its own. Only its timer sets it.",
             "",
@@ -77,19 +73,6 @@ const COMMANDS: &[Spec] = &[
         ],
         arity: (2, 2),
         run: |env, args| send(env, &args[0], &args[1]),
-    },
-    Spec {
-        name: "set",
-        usage: "(set name literal)",
-        summary: "give an input cell a value",
-        detail: &[
-            "Gives the input cell `name` the value `literal`, in a transaction of",
-            "its own. `literal` must have the cell's type, and a tick can't be set.",
-            "",
-            "    (set n 5)",
-        ],
-        arity: (2, 2),
-        run: |env, args| set(env, &args[0], &args[1]),
     },
     Spec {
         name: "def",

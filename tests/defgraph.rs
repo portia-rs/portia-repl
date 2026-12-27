@@ -25,9 +25,9 @@ fn fizz_buzz_and_splash_are_one_defgraph_called_three_times() {
         &mut repl,
         &ticks,
         &[
-            ("(input in 1)", &[]),
+            ("(input in Int)", &[]),
             ("(tick t 1000)", &[]),
-            ("(def x in)", &[]),
+            ("(def x (hold in 1))", &[]),
             (WORD_FOR_MOD_N, &[]),
             ("(def fizz (word-for-mod-n x 3 \"Fizz\"))", &[]),
             ("(def buzz (word-for-mod-n x 5 \"Buzz\"))", &[]),
@@ -40,8 +40,8 @@ fn fizz_buzz_and_splash_are_one_defgraph_called_three_times() {
                 &[],
             ),
             ("(watch out)", &["out = 1"]),
-            ("(set in 3)", &["out = Fizz"]),
-            ("(set in 10)", &["out = Buzz"]),
+            ("(send in 3)", &["out = Fizz"]),
+            ("(send in 10)", &["out = Buzz"]),
             // A binding built by a call follows its arguments' bindings.
             ("(def x t)", &["out = FizzBuzz"]),
             (TICK, &["out = 1"]),
@@ -70,7 +70,7 @@ fn fizz_buzz_and_splash_are_one_defgraph_called_three_times() {
 
 #[test]
 fn a_call_builds_what_the_body_written_out_builds() {
-    let mut repl = repl(&["(input x 1)", WORD_FOR_MOD_N]);
+    let mut repl = repl(&["(input x-in Int)", "(def x (hold x-in 1))", WORD_FOR_MOD_N]);
     let start = repl.live_nodes();
     repl.run("(def fizz (word-for-mod-n x 3 \"Fizz\"))");
     let called = repl.live_nodes() - start;
@@ -85,7 +85,8 @@ fn a_call_builds_what_the_body_written_out_builds() {
 #[test]
 fn an_argument_named_twice_in_the_body_is_built_once() {
     let mut repl = repl(&[
-        "(input x 1)",
+        "(input x-in Int)",
+        "(def x (hold x-in 1))",
         "(defgraph twice [a] (lift (fn [a] (add a a)) a))",
     ]);
     let start = repl.live_nodes();
@@ -100,14 +101,15 @@ fn an_argument_named_twice_in_the_body_is_built_once() {
     assert_eq!(repl.live_nodes(), start + 2 + 2 + 2 + 4);
     transcript(
         &mut repl,
-        &[("(watch y)", &["y = 4"]), ("(set x 3)", &["y = 12"])],
+        &[("(watch y)", &["y = 4"]), ("(send x-in 3)", &["y = 12"])],
     );
 }
 
 #[test]
 fn a_defgraph_calls_one_defined_before_it_and_composes_in_nesting() {
     let mut repl = repl(&[
-        "(input x 15)",
+        "(input x-in Int)",
+        "(def x (hold x-in 15))",
         WORD_FOR_MOD_N,
         "(defgraph fizzbuzz [x] (lift (fn [f b] (cat f b)) (word-for-mod-n x 3 \"Fizz\") (word-for-mod-n x 5 \"Buzz\")))",
         "(defgraph label [x] (lift (fn [w n] (if (eq w \"\") (str n) w)) (fizzbuzz x) x))",
@@ -117,8 +119,8 @@ fn a_defgraph_calls_one_defined_before_it_and_composes_in_nesting() {
         &mut repl,
         &[
             ("(watch out)", &["out = FizzBuzz"]),
-            ("(set x 7)", &["out = 7"]),
-            ("(set x 9)", &["out = Fizz"]),
+            ("(send x-in 7)", &["out = 7"]),
+            ("(send x-in 9)", &["out = Fizz"]),
         ],
     );
 }
@@ -126,8 +128,10 @@ fn a_defgraph_calls_one_defined_before_it_and_composes_in_nesting() {
 #[test]
 fn a_body_s_types_are_checked_at_each_call() {
     let mut repl = repl(&[
-        "(input p true)",
-        "(input a 5)",
+        "(input p-in Bool)",
+        "(def p (hold p-in true))",
+        "(input a-in Int)",
+        "(def a (hold a-in 5))",
         "(defgraph pick [c x y] (lift (fn [c x y] (if c x y)) c x y))",
         "(def i (pick p a 0))",
         "(def s (pick p \"yes\" \"no\"))",
@@ -137,7 +141,7 @@ fn a_body_s_types_are_checked_at_each_call() {
         &[
             ("(watch i)", &["i = 5"]),
             ("(watch s)", &["s = yes"]),
-            ("(set p false)", &["i = 0", "s = no"]),
+            ("(send p-in false)", &["i = 0", "s = no"]),
             (
                 "(def x (pick p a \"no\"))",
                 &[
@@ -151,7 +155,7 @@ fn a_body_s_types_are_checked_at_each_call() {
 
 #[test]
 fn a_defgraph_is_checked_for_what_it_names_and_builds_nothing() {
-    let mut repl = repl(&["(input x 1)", "(def k 2)"]);
+    let mut repl = repl(&["(input x-in Int)", "(def x (hold x-in 1))", "(def k 2)"]);
     let nodes = repl.live_nodes();
     transcript(
         &mut repl,
@@ -206,7 +210,7 @@ fn a_defgraph_is_checked_for_what_it_names_and_builds_nothing() {
                 ],
             ),
             ("(def twice 1)", &["error: twice is a defgraph"]),
-            ("(input twice 1)", &["error: twice is a defgraph"]),
+            ("(input twice Int)", &["error: twice is a defgraph"]),
             // A defgraph of no parameters is a constant body.
             ("(defgraph seven [] 7)", &[]),
         ],
@@ -217,8 +221,9 @@ fn a_defgraph_is_checked_for_what_it_names_and_builds_nothing() {
         [
             "(defgraph twice [a] (lift (fn [a] (add a a)) a))",
             "(defgraph seven [] 7)",
-            "x : Int = (input 1)",
-            "k : Int = 2",
+            "x-in : Stream Int = (input Int)",
+            "x : Cell Int = (hold x-in 1)",
+            "k : Cell Int = 2",
         ]
     );
 }
@@ -227,7 +232,12 @@ fn a_defgraph_is_checked_for_what_it_names_and_builds_nothing() {
 /// there says to bring it in as an argument, and doing that works.
 #[test]
 fn a_binding_in_a_fn_of_a_defgraph_has_to_come_in_as_an_argument() {
-    let mut repl = repl(&["(input x 1)", "(input z 2)"]);
+    let mut repl = repl(&[
+        "(input x-in Int)",
+        "(def x (hold x-in 1))",
+        "(input z-in Int)",
+        "(def z (hold z-in 2))",
+    ]);
     transcript(
         &mut repl,
         &[
@@ -252,7 +262,8 @@ fn a_binding_in_a_fn_of_a_defgraph_has_to_come_in_as_an_argument() {
 #[test]
 fn a_rejected_call_names_the_call_and_touches_nothing() {
     let mut repl = repl(&[
-        "(input x 1)",
+        "(input x-in Int)",
+        "(def x (hold x-in 1))",
         "(defgraph twice [a] (lift (fn [a] (add a a)) a))",
         "(defgraph quad [b] (twice (twice b)))",
         "(def y (quad x))",
@@ -280,19 +291,20 @@ fn a_rejected_call_names_the_call_and_touches_nothing() {
             ),
             (
                 "(def y (lift (fn [n] (str n)) (quad x)))",
-                &["error: y is Int, and (lift (fn [n] (str n)) (quad x)) is Str"],
+                &["error: y is Cell Int, and (lift (fn [n] (str n)) (quad x)) is Cell Str"],
             ),
         ],
     );
     assert_eq!(listing(&mut repl), before);
     assert_eq!(repl.live_nodes(), nodes);
-    transcript(&mut repl, &[("(set x 2)", &["y = 8"])]);
+    transcript(&mut repl, &[("(send x-in 2)", &["y = 8"])]);
 }
 
 #[test]
 fn the_cycle_check_sees_a_binding_passed_to_a_call() {
     let mut repl = repl(&[
-        "(input a 1)",
+        "(input a-in Int)",
+        "(def a (hold a-in 1))",
         "(defgraph twice [a] (lift (fn [a] (add a a)) a))",
         "(def x (lift (fn [a] (add a 1)) a))",
         "(def y (twice x))",

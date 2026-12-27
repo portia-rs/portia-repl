@@ -79,7 +79,8 @@ fn any_cell_can_be_sampled() {
         &ticks,
         &[
             ("(input s Int)", &[]),
-            ("(input x 2)", &[]),
+            ("(input x-in Int)", &[]),
+            ("(def x (hold x-in 2))", &[]),
             ("(tick n 1000)", &[]),
             ("(def y (lift (fn [a] (mul a 10)) x))", &[]),
             ("(def k 7)", &[]),
@@ -160,8 +161,9 @@ fn each_refusal_of_a_sample_or_a_default_touches_nothing() {
     let mut repl = Repl::new();
     for line in [
         "(input s Int)",
-        "(input x 0)",
-        "(input w \"w\")",
+        "(def x 0)",
+        "(input w-in Str)",
+        "(def w (hold w-in \"w\"))",
         "(def t s)",
         "(def c (hold s 0))",
         "(def y (lift (fn [a] a) c))",

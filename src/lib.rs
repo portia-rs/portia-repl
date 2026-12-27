@@ -13,7 +13,6 @@
 //! | Command | Meaning |
 //! |---|---|
 //! | `(input s Int)` | Declare an input stream of `Int`, `Bool` or `Str`. |
-//! | `(input x 0)` / `(input b true)` | Declare an input cell; the literal's syntax gives its type. |
 //! | `(def y (lift (fn [a] (add a (mul a 2))) x))` | Bind `y` to a lift: a function of values, over cells. Its cells can be bindings, literals, lifts and defgraph calls. |
 //! | `(def c (hold s 0))` | Bind `c` to a cell of the latest event of `s`, starting at `0`. |
 //! | `(def c (hold t (sample c)))` | Redefine a hold and keep its value; `(default c)` resets it to where it started. |
@@ -21,11 +20,10 @@
 //! | `(def y (lift (fn [a] (mul a a)) x))` | Redefine `y`, of the same type and with no cycle; everything downstream follows. |
 //! | `(defgraph g [a n] (lift (fn [a n] (add (mul a n) 1)) a n))` | Name a body of graph building: `(def y (g x 2))` builds it afresh, with `x` and `2` for `a` and `n`. |
 //! | `(send s 5)` | Send an event to an input stream. |
-//! | `(set x 5)` | Give an input cell a value. |
 //! | `(watch y)` | Print `y = value` now and at every step of a cell, or at every event of a stream. |
 //! | `(unwatch y)` | Stop printing `y`. |
 //! | `(graph)` | Print every binding with its type and definition. |
-//! | `(tick t 1000)` | An `Int` input a timer thread sets to 1, 2, 3, ..., one every 1000 ms. |
+//! | `(tick t 1000)` | An `Int` cell a timer thread sets to 1, 2, 3, ..., one every 1000 ms. |
 //! | `(help)` | List the help topics: `(help commands)`, `(help fns)`, `(help all)` and `(help name)`. |
 
 mod check;
