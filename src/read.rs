@@ -12,13 +12,13 @@ use std::fmt;
 
 use portia::Trace;
 
-use crate::ty::Literal;
+use crate::ty::Value;
 
 /// What the reader reads.
 #[derive(Clone, Debug, PartialEq, Eq, Trace)]
 pub enum Form {
     /// An integer, a boolean or a string.
-    Literal(Literal),
+    Literal(Value),
     /// Any other atom: a command, a function, or a binding's name.
     Symbol(String),
     /// A parenthesized list.
@@ -92,7 +92,7 @@ fn form(token: Token, tokens: &mut Tokens) -> Result<Form, String> {
             })
         }
         Token::Close(close) => Err(format!("a {close} closes nothing")),
-        Token::Str(text) => Ok(Form::Literal(Literal::Str(text))),
+        Token::Str(text) => Ok(Form::Literal(Value::Str(text))),
         Token::Word(word) => Ok(atom(word)),
     }
 }
@@ -100,11 +100,11 @@ fn form(token: Token, tokens: &mut Tokens) -> Result<Form, String> {
 /// A word that isn't a string: a literal if it reads as one, else a symbol.
 fn atom(word: &str) -> Form {
     if let Ok(n) = word.parse::<i64>() {
-        return Form::Literal(Literal::Int(n));
+        return Form::Literal(Value::Int(n));
     }
     match word {
-        "true" => Form::Literal(Literal::Bool(true)),
-        "false" => Form::Literal(Literal::Bool(false)),
+        "true" => Form::Literal(Value::Bool(true)),
+        "false" => Form::Literal(Value::Bool(false)),
         _ => Form::Symbol(word.to_string()),
     }
 }

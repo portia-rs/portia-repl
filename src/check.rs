@@ -1,16 +1,27 @@
 //! The checks: what a command's forms mean against the namespace and the
 //! registry, decided before anything touches the graph. Each is a function
 //! of the [`Env`] it checks against, and of nothing else.
+//!
+//! There are two languages. A graph expression, which `def` binds, builds
+//! cells: a literal, a binding, a `lift`, or a defgraph call. A value
+//! expression, a `fn`'s body, computes a value inside a lift: a literal, a
+//! parameter, or a registry function's call. Neither reaches into the
+//! other, except through a lift's function slot.
 
 use std::collections::HashSet;
 
-use crate::env::{Binding, Env};
+use crate::env::{Binding, Env, Graphdef};
+use crate::func::{Expr, Func};
 use crate::graph::Def;
 use crate::read::Form;
 use crate::registry::{self, Function};
-use crate::ty::{Literal, Type};
+use crate::ty::{Type, Value};
 
 pub(crate) type Checked<T> = Result<T, String>;
+
+/// The most cells one lift reads: Portia's tuple `lift` takes six cells,
+/// and one of them is the function's.
+const MOST_CELLS: usize = 5;
 
 /// What a symbol in an expression names: a binding, at the top, or a
 /// parameter, in a `defgraph`'s body, whose argument has the type given.
@@ -21,8 +32,9 @@ pub(crate) enum Scope<'a> {
 }
 
 /// Checks what can be checked of a `defgraph`'s body without its
-/// arguments' types: that it names only parameters, and functions that
-/// exist with the count of arguments each takes.
+/// arguments' types: that it names only parameters, defgraphs with the
+/// count of arguments each takes, and lifts whose fns pass
+/// [`value_shape`].
 pub(crate) fn shape(env: &Env, graph: &str, params: &[String], body: &Form) -> Checked<()> {
     match body {
         Form::Literal(_) => Ok(()),
@@ -32,23 +44,26 @@ pub(crate) fn shape(env: &Env, graph: &str, params: &[String], body: &Form) -> C
         )),
         Form::Vector(_) => Err(format!("{body} is not an expression")),
         Form::List(forms) => {
-            let Some((Form::Symbol(function), args)) = forms.split_first() else {
-                return Err(format!("{body} does not start with a function's name"));
+            let (function, args) = head(body, forms)?;
+            let cells = if function == "lift" {
+                lift(env, args, Some((graph, params)))?.cells
+            } else {
+                graphdef(env, function, args.len())?;
+                args
             };
-            arity_of(env, function, args.len())?;
-            args.iter()
-                .try_for_each(|arg| shape(env, graph, params, arg))
+            cells
+                .iter()
+                .try_for_each(|cell| shape(env, graph, params, cell))
         }
     }
 }
 
 /// Checks a definition against the namespace and the registry, before
-/// anything touches the graph: a literal, a name, or an application, of
-/// which (1) the function exists and the count of arguments is its
-/// arity, and (2) each argument checks, and its type is the one the
-/// signature names, for one of the signatures its name has; or, for a
-/// defgraph, the body checks with the arguments' types for its
-/// parameters. Returns the result's type and the definition.
+/// anything touches the graph: a literal, a name, a lift, or a defgraph's
+/// call. A lift's cells check, and its fn's body checks over their types,
+/// for one of the signatures of each function it calls. A defgraph's body
+/// checks with the arguments' types for its parameters. Returns the
+/// result's type and the definition.
 pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Type, Def)> {
     let forms = match definition {
         Form::Vector(_) => return Err(format!("{definition} is not an expression")),
@@ -67,32 +82,225 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Type
         }
         Form::List(forms) => forms,
     };
-    let Some((Form::Symbol(function), args)) = forms.split_first() else {
-        return Err(format!(
-            "{definition} does not start with a function's name"
-        ));
-    };
-    arity_of(env, function, args.len())?;
-    let mut types = Vec::with_capacity(args.len());
-    let mut checked = Vec::with_capacity(args.len());
-    for form in args {
-        let (ty, arg) = check(env, form, scope)?;
+    let (function, args) = head(definition, forms)?;
+    if function == "lift" {
+        // A defgraph's body passed `shape`, so its lifts can't fail here.
+        let lift = lift(env, args, None)?;
+        let (types, cells) = check_all(env, lift.cells, scope)?;
+        let (ty, body) = value(lift.body, &lift.params, &types)?;
+        return Ok((ty, Def::Lift(Func::new(body), cells)));
+    }
+    let graph = graphdef(env, function, args.len())?;
+    let (types, checked) = check_all(env, args, scope)?;
+    let (ty, body) = check(env, &graph.body, Scope::Body(&graph.params, &types))
+        .map_err(|message| format!("in {definition}: {message}"))?;
+    Ok((ty, Def::Call(checked, Box::new(body))))
+}
+
+fn check_all(env: &Env, forms: &[Form], scope: Scope) -> Checked<(Vec<Type>, Vec<Def>)> {
+    let mut types = Vec::with_capacity(forms.len());
+    let mut defs = Vec::with_capacity(forms.len());
+    for form in forms {
+        let (ty, def) = check(env, form, scope)?;
         types.push(ty);
-        checked.push(arg);
+        defs.push(def);
     }
-    if let Some(graph) = env.graphdef(function) {
-        let (ty, body) = check(env, &graph.body, Scope::Body(&graph.params, &types))
-            .map_err(|message| format!("in {definition}: {message}"))?;
-        return Ok((ty, Def::Call(checked, Box::new(body))));
+    Ok((types, defs))
+}
+
+/// A list's head, which names what it applies, and its arguments.
+fn head<'f>(form: &Form, forms: &'f [Form]) -> Checked<(&'f str, &'f [Form])> {
+    match forms.split_first() {
+        Some((Form::Symbol(function), args)) => Ok((function, args)),
+        _ => Err(format!("{form} does not start with a function's name")),
     }
+}
+
+/// The defgraph a graph expression calls, which takes `count` arguments.
+fn graphdef<'e>(env: &'e Env, function: &str, count: usize) -> Checked<&'e Graphdef> {
+    if function == "fn" {
+        return Err(FN_SLOT.to_string());
+    }
+    if registry::named(function).next().is_some() {
+        return Err(format!(
+            "{function} is a function of values, and only a lift's fn can call it"
+        ));
+    }
+    let graph = env
+        .graphdef(function)
+        .ok_or_else(|| format!("no function named {function}"))?;
+    let arity = graph.params.len();
+    if count != arity {
+        return Err(format!("{function} takes {arity} arguments, not {count}"));
+    }
+    Ok(graph)
+}
+
+const FN_SLOT: &str = "a fn can only be a lift's function";
+
+/// The name and parameters of the defgraph whose body is being checked, or
+/// `None` outside one.
+type Graph<'a> = Option<(&'a str, &'a [String])>;
+
+/// A lift, read: its fn's parameters and body, and the cells it's over.
+struct Lift<'f> {
+    params: Vec<String>,
+    body: &'f Form,
+    cells: &'f [Form],
+}
+
+/// Reads `(lift (fn [param ...] body) cell ...)` from its arguments, and
+/// checks what can be checked without the cells' types: one to
+/// [`MOST_CELLS`] of them, a parameter for each, and a body that passes
+/// [`value_shape`]. `graph` is the defgraph whose body the lift is in, if
+/// it's in one.
+fn lift<'f>(env: &Env, args: &'f [Form], graph: Graph) -> Checked<Lift<'f>> {
+    let Some((function, cells)) = args.split_first() else {
+        return Err("lift takes a fn and at least one cell".to_string());
+    };
+    if cells.is_empty() {
+        return Err("lift takes a fn and at least one cell".to_string());
+    }
+    if cells.len() > MOST_CELLS {
+        return Err(format!(
+            "lift takes at most {MOST_CELLS} cells, not {}",
+            cells.len()
+        ));
+    }
+    let not_a_fn = || format!("{function} is not a fn: a lift's function is (fn [param ...] expr)");
+    let Form::List(forms) = function else {
+        return Err(not_a_fn());
+    };
+    let [Form::Symbol(fn_), params, body] = forms.as_slice() else {
+        return Err(not_a_fn());
+    };
+    if fn_ != "fn" {
+        return Err(not_a_fn());
+    }
+    let params = params_of(params)?;
+    if params.len() != cells.len() {
+        return Err(format!(
+            "the fn takes {} parameters, and the lift passes it {} cells",
+            params.len(),
+            cells.len()
+        ));
+    }
+    value_shape(env, body, &params, graph)?;
+    Ok(Lift {
+        params,
+        body,
+        cells,
+    })
+}
+
+/// A vector of parameters' names, each one a name, and none twice.
+pub(crate) fn params_of(params: &Form) -> Checked<Vec<String>> {
+    let Form::Vector(forms) = params else {
+        return Err(format!("{params} is not a vector of parameters"));
+    };
+    let mut names: Vec<String> = Vec::with_capacity(forms.len());
+    for form in forms {
+        let param = match form {
+            Form::Symbol(param) if identifier(param) => param,
+            _ => return Err(format!("{form} cannot be a name")),
+        };
+        if names.contains(param) {
+            return Err(format!("{params} names {param} twice"));
+        }
+        names.push(param.clone());
+    }
+    Ok(names)
+}
+
+/// Checks what can be checked of a fn's body without its parameters'
+/// types: that it names only its parameters, and registry functions with
+/// the count of arguments each takes. A binding is a cell, and a lift or a
+/// defgraph builds cells, so none of them can be in it. `graph` decides
+/// what the refusal of a cell says to do: a defgraph's body can't name a
+/// binding either, so there it has to come in as an argument.
+fn value_shape(env: &Env, body: &Form, params: &[String], graph: Graph) -> Checked<()> {
+    match body {
+        Form::Literal(_) => Ok(()),
+        Form::Symbol(name) if params.contains(name) => Ok(()),
+        Form::Symbol(name) if env.binding(name).is_some() => Err(match graph {
+            Some((graph, cells)) if !cells.contains(name) => format!(
+                "{name} is a cell, and a fn sees only its parameters: \
+                 give {graph} a parameter for it, and pass that to the lift"
+            ),
+            _ => format!(
+                "{name} is a cell, and a fn sees only its parameters: pass {name} to the lift"
+            ),
+        }),
+        Form::Symbol(name) => Err(format!("the fn has no parameter named {name}")),
+        Form::Vector(_) => Err(format!("{body} is not an expression")),
+        Form::List(forms) => {
+            let (function, args) = head(body, forms)?;
+            let builds = |what: &str| {
+                format!("{what}, which builds cells, and a fn's body only computes a value")
+            };
+            if function == "lift" {
+                return Err(builds("lift is a graph form"));
+            }
+            if function == "fn" {
+                return Err(FN_SLOT.to_string());
+            }
+            if env.graphdef(function).is_some() {
+                return Err(builds(&format!("{function} is a defgraph")));
+            }
+            let arity = registry::named(function)
+                .next()
+                .ok_or_else(|| format!("no function named {function}"))?
+                .params
+                .len();
+            // The signatures of one name share an arity.
+            if args.len() != arity {
+                return Err(format!(
+                    "{function} takes {arity} arguments, not {}",
+                    args.len()
+                ));
+            }
+            args.iter()
+                .try_for_each(|arg| value_shape(env, arg, params, graph))
+        }
+    }
+}
+
+/// Types a fn's body that passed [`value_shape`], with `types` for its
+/// parameters' types, and compiles it.
+fn value(body: &Form, params: &[String], types: &[Type]) -> Checked<(Type, Expr)> {
+    match body {
+        Form::Literal(literal) => Ok((literal.ty(), Expr::Const(literal.clone()))),
+        Form::Symbol(name) => match params.iter().position(|p| p == name) {
+            Some(i) => Ok((types[i], Expr::Arg(i))),
+            None => Err(format!("the fn has no parameter named {name}")),
+        },
+        Form::Vector(_) => Err(format!("{body} is not an expression")),
+        Form::List(forms) => {
+            let (function, args) = head(body, forms)?;
+            let mut arg_types = Vec::with_capacity(args.len());
+            let mut exprs = Vec::with_capacity(args.len());
+            for arg in args {
+                let (ty, expr) = value(arg, params, types)?;
+                arg_types.push(ty);
+                exprs.push(expr);
+            }
+            let f = resolve(function, args, &arg_types)?;
+            Ok((f.result, Expr::Apply(f.apply, exprs)))
+        }
+    }
+}
+
+/// The signature of `function` whose parameters are `types`, the types of
+/// `args`. Its name is in the registry, with their count for its arity.
+fn resolve(function: &str, args: &[Form], types: &[Type]) -> Checked<&'static Function> {
     let candidates: Vec<&Function> = registry::named(function).collect();
     if let Some(f) = candidates.iter().find(|f| f.params == types) {
-        return Ok((f.result, Def::Apply(f.wire, checked)));
+        return Ok(f);
     }
     Err(if let [f] = candidates.as_slice() {
         #[expect(
             clippy::expect_used,
-            reason = "arity_of checked the count, and the one signature didn't match, so an argument differs"
+            reason = "value_shape checked the count, and the one signature didn't match, so an argument differs"
         )]
         let i = (0..types.len())
             .find(|&i| f.params[i] != types[i])
@@ -111,26 +319,9 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Type
             "{function} takes {}, and {} is {}",
             takes.join(" or "),
             args.join(" "),
-            signature(&types)
+            signature(types)
         )
     })
-}
-
-/// Checks that `function` is in the registry or a defgraph, and takes
-/// `count` arguments.
-fn arity_of(env: &Env, function: &str, count: usize) -> Checked<()> {
-    // The signatures of one name share an arity.
-    let arity = match registry::named(function).next() {
-        Some(f) => f.params.len(),
-        None => match env.graphdef(function) {
-            Some(graph) => graph.params.len(),
-            None => return Err(format!("no function named {function}")),
-        },
-    };
-    if count != arity {
-        return Err(format!("{function} takes {arity} arguments, not {count}"));
-    }
-    Ok(())
 }
 
 /// The path from `name` back to itself, if a definition naming `uses`
@@ -215,7 +406,7 @@ pub(crate) fn identifier(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-pub(crate) fn literal_of(form: &Form) -> Checked<Literal> {
+pub(crate) fn literal_of(form: &Form) -> Checked<Value> {
     match form {
         Form::Literal(literal) => Ok(literal.clone()),
         _ => Err(format!("{form} is not a literal")),
@@ -233,6 +424,8 @@ pub(crate) fn uses(definition: &Form) -> Vec<String> {
 fn named(form: &Form, names: &mut Vec<String>) {
     match form {
         Form::Symbol(name) => names.push(name.clone()),
+        // A fn's body names only its parameters.
+        Form::List(forms) if matches!(forms.first(), Some(Form::Symbol(head)) if head == "fn") => {}
         // The head of a checked list is a function's name, not a binding's.
         Form::List(forms) => forms.iter().skip(1).for_each(|form| named(form, names)),
         Form::Literal(_) | Form::Vector(_) => {}

@@ -7,7 +7,7 @@ use common::{listing, transcript, with_manual_clock};
 use portia_repl::Repl;
 use portia_repl::registry;
 
-const WORD_FOR_MOD_N: &str = "(defgraph word-for-mod-n [x n word] (if (eq (mod x n) 0) word \"\"))";
+const WORD_FOR_MOD_N: &str = "(defgraph word-for-mod-n [x n word] (lift (fn [x n word] (if (eq (mod x n) 0) word \"\")) x n word))";
 
 const COMMANDS: [&str; 9] = [
     "(input name literal)               declare an input; `literal` gives its type",
@@ -21,7 +21,10 @@ const COMMANDS: [&str; 9] = [
     "(help topic)                       this help",
 ];
 
-const FNS: [&str; 16] = [
+const FNS: [&str; 19] = [
+    "(lift (fn [param ...] expr) cell ...)   a cell of `expr`, over the values of the cells",
+    "(fn [param ...] expr)                   a function of values, in a lift's function slot",
+    "",
     "(add a b)    (Int, Int) -> Int         `a` + `b`, wrapping on overflow",
     "(sub a b)    (Int, Int) -> Int         `a` - `b`, wrapping on overflow",
     "(mul a b)    (Int, Int) -> Int         `a` * `b`, wrapping on overflow",
@@ -46,7 +49,7 @@ fn a_bare_help_lists_the_topics() {
         Repl::new().run("(help)"),
         [
             "(help commands)   every command, one line each",
-            "(help fns)        every function: the registry's, and your defgraphs",
+            "(help fns)        lift and fn, every function, and your defgraphs",
             "(help all)        both lists",
             "(help name)       one command or function in detail",
         ]
@@ -88,16 +91,17 @@ fn help_shows_a_command_in_detail() {
         [
             "(def name expr)",
             "",
-            "Binds `name` to `expr`. `expr` can be a literal, a binding's name,",
-            "or a call `(f arg ...)`, whose arguments are expressions too. Each",
-            "call builds a cell, and only `name` is a binding.",
+            "Binds `name` to `expr`. `expr` can be a literal, a binding's name, a",
+            "`lift`, or a defgraph's call `(g arg ...)`, whose arguments are",
+            "expressions too. Each lift and literal builds a cell, and only `name`",
+            "is a binding.",
             "",
             "Redefining a name swaps its definition in place, under anything",
             "running, and everything downstream follows. The type must stay the",
             "same, and the new definition must not make a cycle.",
             "",
-            "    (def y (add x 1))",
-            "    (def label (if (eq (mod x 3) 0) \"Fizz\" (str x)))",
+            "    (def y (lift (fn [a] (add a 1)) x))",
+            "    (def label (lift (fn [n] (if (eq (mod n 3) 0) \"Fizz\" (str n))) x))",
         ]
     );
 }
@@ -152,8 +156,8 @@ fn every_command_and_function_has_help_that_starts_with_its_usage() {
         .chain(fns.iter().filter(|line| line.starts_with('(')))
         .map(|line| line.split("   ").next().unwrap().to_string())
         .collect::<Vec<_>>();
-    // Nine commands, and fourteen names in the registry.
-    assert_eq!(usages.len(), 9 + 14);
+    // Nine commands, two forms, and fourteen names in the registry.
+    assert_eq!(usages.len(), 9 + 2 + 14);
     for usage in usages {
         let name = usage[1..].split([' ', ')']).next().unwrap();
         let detail = repl.run(&format!("(help {name})"));
@@ -185,6 +189,7 @@ fn the_commands_and_the_topics_are_reserved_and_parameters_may_use_them() {
     ];
     for (words, what) in [
         (&commands[..], "a command"),
+        (&["lift", "fn"][..], "a form"),
         (&["commands", "fns", "all"][..], "a help topic"),
     ] {
         for word in words {
@@ -203,7 +208,10 @@ fn the_commands_and_the_topics_are_reserved_and_parameters_may_use_them() {
     transcript(
         &mut repl,
         &[
-            ("(defgraph either [all help] (or all help))", &[]),
+            (
+                "(defgraph either [all help] (lift (fn [all help] (or all help)) all help))",
+                &[],
+            ),
             ("(def p (either true false))", &[]),
             ("(watch p)", &["p = true"]),
         ],

@@ -7,7 +7,7 @@ mod common;
 use common::{TICK, listing, ticking, transcript, with_manual_clock};
 use portia_repl::Repl;
 
-const WORD_FOR_MOD_N: &str = "(defgraph word-for-mod-n [x n word] (if (eq (mod x n) 0) word \"\"))";
+const WORD_FOR_MOD_N: &str = "(defgraph word-for-mod-n [x n word] (lift (fn [x n word] (if (eq (mod x n) 0) word \"\")) x n word))";
 
 fn repl(lines: &[&str]) -> Repl {
     let mut repl = Repl::new();
@@ -31,8 +31,14 @@ fn fizz_buzz_and_splash_are_one_defgraph_called_three_times() {
             (WORD_FOR_MOD_N, &[]),
             ("(def fizz (word-for-mod-n x 3 \"Fizz\"))", &[]),
             ("(def buzz (word-for-mod-n x 5 \"Buzz\"))", &[]),
-            ("(def words (cat fizz buzz))", &[]),
-            ("(def out (if (eq words \"\") (str x) words))", &[]),
+            (
+                "(def words (lift (fn [fizz buzz] (cat fizz buzz)) fizz buzz))",
+                &[],
+            ),
+            (
+                "(def out (lift (fn [words x] (if (eq words \"\") (str x) words)) words x))",
+                &[],
+            ),
             ("(watch out)", &["out = 1"]),
             ("(set in 3)", &["out = Fizz"]),
             ("(set in 10)", &["out = Buzz"]),
@@ -47,7 +53,7 @@ fn fizz_buzz_and_splash_are_one_defgraph_called_three_times() {
             (TICK, &["out = 7"]),
             ("(def splash (word-for-mod-n x 7 \"Splash\"))", &[]),
             (
-                "(def words (cat (cat fizz buzz) splash))",
+                "(def words (lift (fn [fizz buzz splash] (cat (cat fizz buzz) splash)) fizz buzz splash))",
                 &["out = Splash"],
             ),
             (TICK, &["out = 8"]),
@@ -69,23 +75,29 @@ fn a_call_builds_what_the_body_written_out_builds() {
     repl.run("(def fizz (word-for-mod-n x 3 \"Fizz\"))");
     let called = repl.live_nodes() - start;
     let start = repl.live_nodes();
-    repl.run("(def buzz (if (eq (mod x 3) 0) \"Fizz\" \"\"))");
+    repl.run("(def buzz (lift (fn [x n word] (if (eq (mod x n) 0) word \"\")) x 3 \"Fizz\"))");
     assert_eq!(repl.live_nodes() - start, called);
-    // Four constants and three lifts, and the four nodes of the binding.
-    assert_eq!(called, 4 + 3 + 4);
+    // A constant for each literal argument, the function and the lift, and
+    // the four nodes of the binding.
+    assert_eq!(called, 2 + 2 + 4);
 }
 
 #[test]
 fn an_argument_named_twice_in_the_body_is_built_once() {
-    let mut repl = repl(&["(input x 1)", "(defgraph twice [a] (add a a))"]);
+    let mut repl = repl(&[
+        "(input x 1)",
+        "(defgraph twice [a] (lift (fn [a] (add a a)) a))",
+    ]);
     let start = repl.live_nodes();
-    // A constant and a lift for the argument, a lift for the body.
-    repl.run("(def y (twice (mul x 2)))");
-    assert_eq!(repl.live_nodes(), start + 1 + 1 + 1 + 4);
+    // A function and a lift for the argument, and the same for the body.
+    repl.run("(def y (twice (lift (fn [x] (mul x 2)) x)))");
+    assert_eq!(repl.live_nodes(), start + 2 + 2 + 4);
     // Written out, the argument is built twice.
     let start = repl.live_nodes();
-    repl.run("(def z (add (mul x 2) (mul x 2)))");
-    assert_eq!(repl.live_nodes(), start + 2 + 2 + 1 + 4);
+    repl.run(
+        "(def z (lift (fn [a b] (add a b)) (lift (fn [x] (mul x 2)) x) (lift (fn [x] (mul x 2)) x)))",
+    );
+    assert_eq!(repl.live_nodes(), start + 2 + 2 + 2 + 4);
     transcript(
         &mut repl,
         &[("(watch y)", &["y = 4"]), ("(set x 3)", &["y = 12"])],
@@ -97,9 +109,9 @@ fn a_defgraph_calls_one_defined_before_it_and_composes_in_nesting() {
     let mut repl = repl(&[
         "(input x 15)",
         WORD_FOR_MOD_N,
-        "(defgraph fizzbuzz [x] (cat (word-for-mod-n x 3 \"Fizz\") (word-for-mod-n x 5 \"Buzz\")))",
-        "(defgraph label [x] (if (eq (fizzbuzz x) \"\") (str x) (fizzbuzz x)))",
-        "(def out (label (add x 0)))",
+        "(defgraph fizzbuzz [x] (lift (fn [f b] (cat f b)) (word-for-mod-n x 3 \"Fizz\") (word-for-mod-n x 5 \"Buzz\")))",
+        "(defgraph label [x] (lift (fn [w n] (if (eq w \"\") (str n) w)) (fizzbuzz x) x))",
+        "(def out (label (lift (fn [x] (add x 0)) x)))",
     ]);
     transcript(
         &mut repl,
@@ -116,7 +128,7 @@ fn a_body_s_types_are_checked_at_each_call() {
     let mut repl = repl(&[
         "(input p true)",
         "(input a 5)",
-        "(defgraph pick [c x y] (if c x y))",
+        "(defgraph pick [c x y] (lift (fn [c x y] (if c x y)) c x y))",
         "(def i (pick p a 0))",
         "(def s (pick p \"yes\" \"no\"))",
     ]);
@@ -145,15 +157,23 @@ fn a_defgraph_is_checked_for_what_it_names_and_builds_nothing() {
         &mut repl,
         &[
             (
-                "(defgraph w [in n word] (if (eq (mod x n) 0) word \"\"))",
+                "(defgraph w [in n word] (lift (fn [x n word] (if (eq (mod x n) 0) word \"\")) x n word))",
                 &["error: the body of w names x, which is not one of its parameters"],
+            ),
+            (
+                "(defgraph w [a] (add a 1))",
+                &["error: add is a function of values, and only a lift's fn can call it"],
+            ),
+            (
+                "(defgraph w [a n] (lift (fn [a] (add a n)) a))",
+                &["error: the fn has no parameter named n"],
             ),
             (
                 "(defgraph w [a] (frob a))",
                 &["error: no function named frob"],
             ),
             (
-                "(defgraph w [a] (add a))",
+                "(defgraph w [a] (lift (fn [a] (add a)) a))",
                 &["error: add takes 2 arguments, not 1"],
             ),
             ("(defgraph w [a] (w a))", &["error: no function named w"]),
@@ -177,9 +197,9 @@ fn a_defgraph_is_checked_for_what_it_names_and_builds_nothing() {
                 &["error: add is a function in the registry"],
             ),
             ("(defgraph k [a] a)", &["error: k is already bound"]),
-            ("(defgraph twice [a] (add a a))", &[]),
+            ("(defgraph twice [a] (lift (fn [a] (add a a)) a))", &[]),
             (
-                "(defgraph twice [a] (mul a 2))",
+                "(defgraph twice [a] (lift (fn [a] (mul a 2)) a))",
                 &[
                     "error: twice is a defgraph, and a defgraph cannot be redefined: \
                      the bindings built from it would not follow",
@@ -195,7 +215,7 @@ fn a_defgraph_is_checked_for_what_it_names_and_builds_nothing() {
     assert_eq!(
         listing(&mut repl),
         [
-            "(defgraph twice [a] (add a a))",
+            "(defgraph twice [a] (lift (fn [a] (add a a)) a))",
             "(defgraph seven [] 7)",
             "x : Int = (input 1)",
             "k : Int = 2",
@@ -203,11 +223,37 @@ fn a_defgraph_is_checked_for_what_it_names_and_builds_nothing() {
     );
 }
 
+/// A defgraph's body can't name a binding, so the refusal of one in a fn
+/// there says to bring it in as an argument, and doing that works.
+#[test]
+fn a_binding_in_a_fn_of_a_defgraph_has_to_come_in_as_an_argument() {
+    let mut repl = repl(&["(input x 1)", "(input z 2)"]);
+    transcript(
+        &mut repl,
+        &[
+            (
+                "(defgraph g [p] (lift (fn [a] (add a z)) p))",
+                &["error: z is a cell, and a fn sees only its parameters: \
+                     give g a parameter for it, and pass that to the lift"],
+            ),
+            // Its own parameter shares a binding's name, so only the lift
+            // is missing it.
+            (
+                "(defgraph g [p z] (lift (fn [a] (add a z)) p))",
+                &["error: z is a cell, and a fn sees only its parameters: pass z to the lift"],
+            ),
+            ("(defgraph g [p q] (lift (fn [a b] (add a b)) p q))", &[]),
+            ("(def y (g x z))", &[]),
+            ("(watch y)", &["y = 3"]),
+        ],
+    );
+}
+
 #[test]
 fn a_rejected_call_names_the_call_and_touches_nothing() {
     let mut repl = repl(&[
         "(input x 1)",
-        "(defgraph twice [a] (add a a))",
+        "(defgraph twice [a] (lift (fn [a] (add a a)) a))",
         "(defgraph quad [b] (twice (twice b)))",
         "(def y (quad x))",
     ]);
@@ -233,8 +279,8 @@ fn a_rejected_call_names_the_call_and_touches_nothing() {
                 ],
             ),
             (
-                "(def y (str (quad x)))",
-                &["error: y is Int, and (str (quad x)) is Str"],
+                "(def y (lift (fn [n] (str n)) (quad x)))",
+                &["error: y is Int, and (lift (fn [n] (str n)) (quad x)) is Str"],
             ),
         ],
     );
@@ -247,8 +293,8 @@ fn a_rejected_call_names_the_call_and_touches_nothing() {
 fn the_cycle_check_sees_a_binding_passed_to_a_call() {
     let mut repl = repl(&[
         "(input a 1)",
-        "(defgraph twice [a] (add a a))",
-        "(def x (add a 1))",
+        "(defgraph twice [a] (lift (fn [a] (add a a)) a))",
+        "(def x (lift (fn [a] (add a 1)) a))",
         "(def y (twice x))",
     ]);
     transcript(
