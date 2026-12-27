@@ -91,7 +91,7 @@ pub struct Binding {
     pub initial: Option<Cell<Value>>,
     /// The definition as typed, for `graph`.
     pub shown: String,
-    /// The bindings the definition names, for the cycle check.
+    /// The bindings the definition depends on, for the cycle check.
     pub uses: Vec<String>,
 }
 

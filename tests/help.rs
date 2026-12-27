@@ -22,9 +22,11 @@ const COMMANDS: [&str; 10] = [
     "(help topic)                       this help",
 ];
 
-const FNS: [&str; 20] = [
+const FNS: [&str; 22] = [
     "(lift (fn [param ...] expr) cell ...)   a cell of `expr`, over the values of the cells",
-    "(hold stream literal)                   a cell of the stream's latest event, starting at `literal`",
+    "(hold stream initial)                   a cell of the stream's latest event, starting at `initial`",
+    "(sample cell)                           the cell's value now, for a hold to start at",
+    "(default hold)                          the value the hold started at, for a hold to start at",
     "(fn [param ...] expr)                   a function of values, in a lift's function slot",
     "",
     "(add a b)    (Int, Int) -> Int         `a` + `b`, wrapping on overflow",
@@ -51,7 +53,7 @@ fn a_bare_help_lists_the_topics() {
         Repl::new().run("(help)"),
         [
             "(help commands)   every command, one line each",
-            "(help fns)        lift, hold and fn, every function, and your defgraphs",
+            "(help fns)        every form, every function, and your defgraphs",
             "(help all)        both lists",
             "(help name)       one command or function in detail",
         ]
@@ -158,8 +160,8 @@ fn every_command_and_function_has_help_that_starts_with_its_usage() {
         .chain(fns.iter().filter(|line| line.starts_with('(')))
         .map(|line| line.split("   ").next().unwrap().to_string())
         .collect::<Vec<_>>();
-    // Ten commands, three forms, and fourteen names in the registry.
-    assert_eq!(usages.len(), 10 + 3 + 14);
+    // Ten commands, five forms, and fourteen names in the registry.
+    assert_eq!(usages.len(), 10 + 5 + 14);
     for usage in usages {
         let name = usage[1..].split([' ', ')']).next().unwrap();
         let detail = repl.run(&format!("(help {name})"));
@@ -191,7 +193,7 @@ fn the_commands_and_the_topics_are_reserved_and_parameters_may_use_them() {
     ];
     for (words, what) in [
         (&commands[..], "a command"),
-        (&["lift", "hold", "fn"][..], "a form"),
+        (&["lift", "hold", "sample", "default", "fn"][..], "a form"),
         (&["commands", "fns", "all"][..], "a help topic"),
     ] {
         for word in words {

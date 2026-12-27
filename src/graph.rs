@@ -41,8 +41,8 @@ use crate::ty::{Node, NodeType, Type, Value};
 pub enum Def {
     /// A function lifted over cells, each a definition of its own.
     Lift(Func, Vec<Def>),
-    /// A stream held in a cell, which starts at the value.
-    Hold(Box<Def>, Value),
+    /// A stream held in a cell.
+    Hold(Box<Def>, Initial),
     /// A `defgraph` called with arguments: each is built once, and the
     /// body's [`Param`](Def::Param)s share it.
     Call(Vec<Def>, Box<Def>),
@@ -52,6 +52,28 @@ pub enum Def {
     Binding(Node),
     /// A literal, to make a constant of.
     Literal(Value),
+}
+
+/// Where a hold starts.
+#[derive(Debug)]
+pub enum Initial {
+    /// At a literal.
+    Literal(Value),
+    /// At the value a cell has when the hold is built: a binding's, for a
+    /// `sample`, or a binding's initial-value slot, for a `default`. It's
+    /// read once, and the hold doesn't follow it.
+    Sample(Cell<Value>),
+}
+
+impl Initial {
+    /// The value. A sample is the cell's from the start of the transaction,
+    /// so a hold and its slot, which each ask, get the same one.
+    fn value(&self, b: &BuildContext) -> Value {
+        match self {
+            Initial::Literal(value) => value.clone(),
+            Initial::Sample(cell) => cell.sample(b).clone(),
+        }
+    }
 }
 
 impl Def {
@@ -70,7 +92,10 @@ impl Def {
     /// is built in the binding's own construct.
     fn slot(&self, b: &mut BuildContext) -> Option<Cell<Value>> {
         match self {
-            Def::Hold(_, initial) => Some(b.constant(initial.clone())),
+            Def::Hold(_, initial) => {
+                let value = initial.value(b);
+                Some(b.constant(value))
+            }
             _ => None,
         }
     }
@@ -86,7 +111,8 @@ impl Def {
             }
             Def::Hold(stream, initial) => {
                 let stream = stream.build_with(b, params).stream();
-                Node::Cell(stream.hold(b, initial.clone()))
+                let initial = initial.value(b);
+                Node::Cell(stream.hold(b, initial))
             }
             Def::Call(args, body) => {
                 let args = build_all(b, args, params);

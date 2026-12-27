@@ -12,10 +12,10 @@ use std::collections::HashSet;
 
 use crate::env::{Binding, Env, Graphdef};
 use crate::func::{Expr, Func};
-use crate::graph::Def;
+use crate::graph::{Def, Initial};
 use crate::read::Form;
 use crate::registry::{self, Function};
-use crate::ty::{NodeType, Type, Value};
+use crate::ty::{Node, NodeType, Type, Value};
 
 pub(crate) type Checked<T> = Result<T, String>;
 
@@ -47,6 +47,8 @@ pub(crate) fn shape(env: &Env, graph: &str, params: &[String], body: &Form) -> C
             let (function, args) = head(body, forms)?;
             let cells = if function == "hold" {
                 return Err(HOLD_BINDS.to_string());
+            } else if reads(function) {
+                return Err(only_initial(function));
             } else if function == "lift" {
                 lift(env, args, Some((graph, params)))?.cells
             } else {
@@ -77,19 +79,61 @@ pub(crate) fn definition(env: &Env, form: &Form) -> Checked<(NodeType, Def)> {
     let NodeType::Stream(value) = ty else {
         return Err(format!("{stream} is a cell, and a hold takes a stream"));
     };
-    let Form::Literal(initial) = initial else {
-        return Err(format!(
-            "{initial} is not a literal, and a hold starts at one"
-        ));
-    };
-    if initial.ty() != value {
-        return Err(format!(
-            "{stream} is {ty}, and {initial} is {}",
-            initial.ty()
-        ));
+    let (starts, start) = starts_at(env, initial)?;
+    if starts != value {
+        return Err(format!("{stream} is {ty}, and {initial} is {starts}"));
     }
-    let hold = Def::Hold(Box::new(def), initial.clone());
-    Ok((NodeType::Cell(value), hold))
+    Ok((NodeType::Cell(value), Def::Hold(Box::new(def), start)))
+}
+
+/// Checks a hold's initial value: a literal, `(sample c)` or `(default c)`.
+/// Any other expression would read as something the hold follows.
+fn starts_at(env: &Env, initial: &Form) -> Checked<(Type, Initial)> {
+    let not_initial = || {
+        format!(
+            "{initial} is not an initial value: \
+             a hold starts at a literal, (sample cell) or (default hold)"
+        )
+    };
+    let forms = match initial {
+        Form::Literal(literal) => return Ok((literal.ty(), Initial::Literal(literal.clone()))),
+        Form::List(forms) => forms,
+        Form::Symbol(_) | Form::Vector(_) => return Err(not_initial()),
+    };
+    let Some((Form::Symbol(read), args)) = forms.split_first() else {
+        return Err(not_initial());
+    };
+    if !reads(read) {
+        return Err(not_initial());
+    }
+    let [name @ Form::Symbol(_)] = args else {
+        return Err(format!("{read} takes the name of one binding"));
+    };
+    let binding = lookup(env, name)?;
+    let cell = if read == "sample" {
+        match binding.node {
+            Node::Cell(cell) => cell,
+            Node::Stream(_) => {
+                return Err(format!("{name} is a stream, and has no value to sample"));
+            }
+        }
+    } else {
+        binding
+            .initial
+            .ok_or_else(|| format!("{name} is not a hold, so it has no initial value"))?
+    };
+    Ok((binding.ty.carries(), Initial::Sample(cell)))
+}
+
+/// Whether a form of this name reads a binding once, for a hold to start
+/// at, and doesn't depend on it.
+fn reads(form: &str) -> bool {
+    form == "sample" || form == "default"
+}
+
+/// Why a `sample` or a `default` can't be anywhere else.
+fn only_initial(read: &str) -> String {
+    format!("{read} reads a value once, so it can only be a hold's initial value")
 }
 
 /// Why a hold can't be inside another definition: rebuilding that would
@@ -134,6 +178,9 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Node
     }
     if function == "hold" {
         return Err(HOLD_BINDS.to_string());
+    }
+    if reads(function) {
+        return Err(only_initial(function));
     }
     let graph = graphdef(env, function, args.len())?;
     let (types, checked) = check_all(env, args, scope)?;
@@ -304,6 +351,9 @@ fn value_shape(env: &Env, body: &Form, params: &[String], graph: Graph) -> Check
             }
             if function == "fn" {
                 return Err(FN_SLOT.to_string());
+            }
+            if reads(function) {
+                return Err(only_initial(function));
             }
             if env.graphdef(function).is_some() {
                 return Err(builds(&format!("{function} is a defgraph")));
@@ -479,8 +529,8 @@ pub(crate) fn literal_of(form: &Form) -> Checked<Value> {
     }
 }
 
-/// The bindings a checked definition names, at any depth, for the cycle
-/// check.
+/// The bindings a checked definition depends on, at any depth, for the
+/// cycle check: every one it names, except in a `sample` or a `default`.
 pub(crate) fn uses(definition: &Form) -> Vec<String> {
     let mut names = Vec::new();
     named(definition, &mut names);
@@ -492,6 +542,8 @@ fn named(form: &Form, names: &mut Vec<String>) {
         Form::Symbol(name) => names.push(name.clone()),
         // A fn's body names only its parameters.
         Form::List(forms) if matches!(forms.first(), Some(Form::Symbol(head)) if head == "fn") => {}
+        // A sample or a default reads its binding once, when it's built.
+        Form::List(forms) if matches!(forms.first(), Some(Form::Symbol(head)) if reads(head)) => {}
         // The head of a checked list is a function's name, not a binding's.
         Form::List(forms) => forms.iter().skip(1).for_each(|form| named(form, names)),
         Form::Literal(_) | Form::Vector(_) => {}

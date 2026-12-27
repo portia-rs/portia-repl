@@ -58,6 +58,16 @@ pub enum NodeType {
     Stream(Type),
 }
 
+impl NodeType {
+    /// The type of the values it carries.
+    #[must_use]
+    pub fn carries(self) -> Type {
+        match self {
+            NodeType::Cell(ty) | NodeType::Stream(ty) => ty,
+        }
+    }
+}
+
 /// A cell as its value's type, `Int`, and a stream as `Stream Int`.
 impl fmt::Display for NodeType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

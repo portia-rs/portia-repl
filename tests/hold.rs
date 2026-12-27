@@ -148,7 +148,9 @@ fn each_refusal_of_a_hold_touches_nothing() {
             // Its initial value isn't something it follows.
             (
                 "(def y (hold s x))",
-                &["error: x is not a literal, and a hold starts at one"],
+                &[
+                    "error: x is not an initial value: a hold starts at a literal, (sample cell) or (default hold)",
+                ],
             ),
             (
                 "(def y (hold s true))",
