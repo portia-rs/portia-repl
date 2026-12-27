@@ -1,7 +1,8 @@
 //! The REPL layer: sends a line to the graph, which reads it and checks it
-//! against [`Type`](crate::ty::Type) tags and the binding namespace, and
-//! does the effects that come back. It never handles a binding's value;
-//! a literal in a command is the one value it carries, into the graph.
+//! against [`NodeType`](crate::ty::NodeType) tags and the binding
+//! namespace, and does the effects that come back. It never handles a
+//! binding's value; a literal in a command is the one value it carries,
+//! into the graph.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -14,7 +15,7 @@ use portia::Listener;
 use crate::check::Checked;
 use crate::clock::{Clock, WallClock};
 use crate::graph::{Effect, Graph};
-use crate::ty::Value;
+use crate::ty::{Node, Value};
 
 /// The REPL: one running graph, which holds the bindings, and what the
 /// REPL keeps outside it: the clock, the watches' listeners and the output.
@@ -101,8 +102,13 @@ impl Repl {
                     label: name.clone(),
                 };
                 let runtime = self.graph.runtime();
-                let listener =
-                    runtime.listen_cell(node, move |value: &Value| print.line(&value.unquoted()));
+                let listener = match node {
+                    Node::Cell(cell) => runtime
+                        .listen_cell(cell, move |value: &Value| print.line(&value.unquoted())),
+                    Node::Stream(stream) => {
+                        runtime.listen(stream, move |value: Value| print.line(&value.unquoted()))
+                    }
+                };
                 self.watching.insert(name, listener);
             }
             Effect::Unwatch(name) => {

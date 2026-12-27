@@ -19,7 +19,8 @@ fn sentinel_demo(seed: Option<u64>) -> (Repl, Ticks) {
         &mut repl,
         &ticks,
         &[
-            ("(tick t 1000)", &[]),
+            ("(tick t-in 1000)", &[]),
+            ("(def t (hold t-in 0))", &[]),
             ("(def out t)", &[]),
             ("(watch out)", &["out = 0"]),
             (TICK, &["out = 1"]),
@@ -65,15 +66,16 @@ fn sentinel_demo(seed: Option<u64>) -> (Repl, Ticks) {
     assert_eq!(
         listing(&mut repl),
         [
-            "t : Int = (tick 1000)",
-            "out : Int = (lift (fn [fb o2] (if fb -3 o2)) fb o2)",
-            "m3 : Int = (lift (fn [t] (mod t 3)) t)",
-            "fizz : Bool = (lift (fn [m3] (eq m3 0)) m3)",
-            "m5 : Int = (lift (fn [t] (mod t 5)) t)",
-            "buzz : Bool = (lift (fn [m5] (eq m5 0)) m5)",
-            "fb : Bool = (lift (fn [fizz buzz] (and fizz buzz)) fizz buzz)",
-            "o1 : Int = (lift (fn [buzz t] (if buzz -2 t)) buzz t)",
-            "o2 : Int = (lift (fn [fizz o1] (if fizz -1 o1)) fizz o1)",
+            "t-in : Stream Int = (tick 1000)",
+            "t : Cell Int = (hold t-in 0)",
+            "out : Cell Int = (lift (fn [fb o2] (if fb -3 o2)) fb o2)",
+            "m3 : Cell Int = (lift (fn [t] (mod t 3)) t)",
+            "fizz : Cell Bool = (lift (fn [m3] (eq m3 0)) m3)",
+            "m5 : Cell Int = (lift (fn [t] (mod t 5)) t)",
+            "buzz : Cell Bool = (lift (fn [m5] (eq m5 0)) m5)",
+            "fb : Cell Bool = (lift (fn [fizz buzz] (and fizz buzz)) fizz buzz)",
+            "o1 : Cell Int = (lift (fn [buzz t] (if buzz -2 t)) buzz t)",
+            "o2 : Cell Int = (lift (fn [fizz o1] (if fizz -1 o1)) fizz o1)",
         ]
     );
     (repl, ticks)
@@ -97,7 +99,7 @@ fn the_string_demo_labels_beside_the_raw_sentinels() {
         &[
             (
                 "(def out (lift (fn [t] (str t)) t))",
-                &["error: out is Int, and (lift (fn [t] (str t)) t) is Str"],
+                &["error: out is Cell Int, and (lift (fn [t] (str t)) t) is Cell Str"],
             ),
             ("(def n (lift (fn [t] (str t)) t))", &[]),
             (
@@ -130,12 +132,12 @@ fn the_string_demo_labels_beside_the_raw_sentinels() {
         ],
     );
     assert_eq!(
-        listing(&mut repl)[9..],
+        listing(&mut repl)[10..],
         [
-            "n : Str = (lift (fn [t] (str t)) t)",
-            "s1 : Str = (lift (fn [buzz n] (if buzz \"Buzz\" n)) buzz n)",
-            "s2 : Str = (lift (fn [fizz s1] (if fizz \"Fizz\" s1)) fizz s1)",
-            "label : Str = (lift (fn [fb s2] (if fb \"FizzBuzz\" s2)) fb s2)",
+            "n : Cell Str = (lift (fn [t] (str t)) t)",
+            "s1 : Cell Str = (lift (fn [buzz n] (if buzz \"Buzz\" n)) buzz n)",
+            "s2 : Cell Str = (lift (fn [fizz s1] (if fizz \"Fizz\" s1)) fizz s1)",
+            "label : Cell Str = (lift (fn [fb s2] (if fb \"FizzBuzz\" s2)) fb s2)",
         ]
     );
     assert_eq!(ticks.timers(), 1, "the timer was never restarted");
@@ -149,7 +151,7 @@ fn the_sentinel_demo_prints_the_same_in_every_evaluation_order() {
 }
 
 #[test]
-fn a_tick_is_an_input_only_its_timer_sets() {
+fn a_tick_is_a_stream_only_its_timer_sends_to() {
     let (mut repl, ticks) = with_manual_clock();
     ticking(
         &mut repl,
@@ -162,17 +164,23 @@ fn a_tick_is_an_input_only_its_timer_sets() {
                 &["error: soon is not a period in milliseconds"],
             ),
             ("(tick t 10)", &["error: t is already bound"]),
-            ("(set t 5)", &["error: t is a tick, which its timer sets"]),
+            (
+                "(send t 5)",
+                &["error: t is a tick, and only its timer sends to it"],
+            ),
             (
                 "(def t 5)",
                 &["error: t is an input, and an input cannot be redefined"],
             ),
             ("(tick u 20)", &[]),
-            ("(def sum (lift (fn [t u] (add t u)) t u))", &[]),
+            ("(watch t)", &[]),
+            ("(def m (hold t 0))", &[]),
+            ("(def n (hold u 0))", &[]),
+            ("(def sum (lift (fn [m n] (add m n)) m n))", &[]),
             ("(watch sum)", &["sum = 0"]),
             // Each timer's send is a transaction of its own.
-            (TICK, &["sum = 1", "sum = 2"]),
-            (TICK, &["sum = 3", "sum = 4"]),
+            (TICK, &["t = 1", "sum = 1", "sum = 2"]),
+            (TICK, &["t = 2", "sum = 3", "sum = 4"]),
         ],
     );
     assert_eq!(ticks.timers(), 2);
@@ -190,7 +198,7 @@ fn a_tick_keeps_ticking_after_a_collection() {
     ticking(
         &mut repl,
         &ticks,
-        &[(TICK, &[]), ("(watch t)", &["t = 1"]), (TICK, &["t = 2"])],
+        &[(TICK, &[]), ("(watch t)", &[]), (TICK, &["t = 2"])],
     );
 }
 
@@ -204,9 +212,9 @@ fn the_nested_demo_grows_splash_in_one_line() {
         &mut repl,
         &ticks,
         &[
-            ("(input in 1)", &[]),
+            ("(input in Int)", &[]),
             ("(tick t 1000)", &[]),
-            ("(def x in)", &[]),
+            ("(def x (hold in 1))", &[]),
             (
                 "(def fizz (lift (fn [x] (if (eq (mod x 3) 0) \"Fizz\" \"\")) x))",
                 &[],
@@ -224,14 +232,15 @@ fn the_nested_demo_grows_splash_in_one_line() {
                 &[],
             ),
             ("(watch out)", &["out = 1"]),
-            ("(set in 3)", &["out = Fizz"]),
-            ("(set in 10)", &["out = Buzz"]),
-            ("(set in 30)", &["out = FizzBuzz"]),
-            // The timer has been counting all along, unwatched.
+            ("(send in 3)", &["out = Fizz"]),
+            ("(send in 10)", &["out = Buzz"]),
+            ("(send in 30)", &["out = FizzBuzz"]),
+            // The timer has been counting all along, but nothing held the
+            // count, so the hold starts at its own initial value.
             (TICK, &[]),
             (TICK, &[]),
             (TICK, &[]),
-            ("(def x t)", &["out = Fizz"]),
+            ("(def x (hold t 0))", &["out = FizzBuzz"]),
             (TICK, &["out = 4"]),
             (TICK, &["out = Buzz"]),
             (TICK, &["out = Fizz"]),
@@ -270,7 +279,8 @@ fn an_unwatched_binding_prints_nothing_under_a_running_timer() {
         &mut repl,
         &ticks,
         &[
-            ("(tick t 1000)", &[]),
+            ("(tick t-in 1000)", &[]),
+            ("(def t (hold t-in 0))", &[]),
             ("(def u (lift (fn [t] (mul t 2)) t))", &[]),
             ("(watch t)", &["t = 0"]),
             ("(watch u)", &["u = 0"]),

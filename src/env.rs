@@ -7,11 +7,11 @@
 
 use std::collections::HashMap;
 
-use portia::{Input, Trace};
+use portia::{Cell, Input, Trace};
 
 use crate::read::Form;
 use crate::route::Key;
-use crate::ty::{Node, Type};
+use crate::ty::{Node, NodeType, Value};
 
 /// Every binding and defgraph, in the order they were made, and the names
 /// being watched.
@@ -60,10 +60,16 @@ impl Env {
                     .insert(binding.name.clone(), self.bindings.len());
                 self.bindings.push(binding);
             }
-            Change::Describe { name, shown, uses } => {
-                let i = self.by_name[&name];
-                self.bindings[i].shown = shown;
-                self.bindings[i].uses = uses;
+            Change::Describe {
+                name,
+                initial,
+                shown,
+                uses,
+            } => {
+                let binding = &mut self.bindings[self.by_name[&name]];
+                binding.initial = initial;
+                binding.shown = shown;
+                binding.uses = uses;
             }
             Change::Graphdef(graph) => self.graphdefs.push(graph),
             Change::Watch(name) => self.watching.push(name),
@@ -72,23 +78,27 @@ impl Env {
     }
 }
 
-/// A name with a fixed [`Type`] and a [`Node`].
+/// A name with a fixed [`NodeType`] and a [`Node`].
 #[derive(Clone, Trace)]
 pub struct Binding {
     pub name: String,
-    pub ty: Type,
+    pub ty: NodeType,
     pub node: Node,
     pub kind: Kind,
+    /// The initial-value slot of the binding's current definition, if that's
+    /// a `hold`. A hold reads its initial value once, when it's built, so
+    /// this is what keeps it.
+    pub initial: Option<Cell<Value>>,
     /// The definition as typed, for `graph`.
     pub shown: String,
-    /// The bindings the definition names, for the cycle check.
+    /// The bindings the definition depends on, for the cycle check.
     pub uses: Vec<String>,
 }
 
 /// How a binding changes once it's made.
 #[derive(Clone, Copy, Trace)]
 pub enum Kind {
-    /// `set` sends to it, routed by its key.
+    /// `send` sends to it, routed by its key.
     Input(Key),
     /// Its timer sends to it.
     Tick(Input<i64>),
@@ -120,10 +130,11 @@ impl Graphdef {
 pub(crate) enum Change {
     /// A new binding.
     Bind(Binding),
-    /// A redefinition's new text and uses. Its new cell is built by the
-    /// binding's own construct, in the same transaction.
+    /// A redefinition's new text, uses and initial-value slot. Its new node
+    /// is built by the binding's own construct, in the same transaction.
     Describe {
         name: String,
+        initial: Option<Cell<Value>>,
         shown: String,
         uses: Vec<String>,
     },

@@ -40,16 +40,16 @@ map:
    and checks it (`check.rs`). Each check is a free function of `&Env`. The
    result is a `Command` or an `Effect`, never both.
 3. Commands go onto one shared stream. Minted keys (`route.rs`) dispatch each
-   one to the root construct, or to the binding it sets or redefines
+   one to the root construct, or to the binding it sends to or redefines
    (`graph.rs`).
 4. What the construct built folds back into `Env` through `accumulate_mut`, in
    a `state_loop`.
 5. Effects come out on one stream, and `Repl::perform` (`repl.rs`) does them:
    it prints, starts timers (`clock.rs`), and adds and removes watch listeners.
 
-The functions a lift's `fn` can call are in `registry.rs`, and `func.rs`
-evaluates a `fn`'s body. The types are the parallel enums `Type` and
-`Value` in `ty.rs`.
+The functions a `fn` can call are in `registry.rs`, and `func.rs`
+evaluates a `fn`'s body. The types are in `ty.rs`: the parallel enums `Type`
+and `Value`, and `NodeType`, a cell or a stream of a `Type`.
 
 ### Invariants
 

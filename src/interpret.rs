@@ -6,14 +6,12 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::check::{
-    Checked, Scope, check, cycle, fresh, literal_of, lookup, params_of, shape, uses,
-};
+use crate::check::{self, Checked, cycle, fresh, literal_of, lookup, params_of, shape, uses};
 use crate::env::{Env, Graphdef, Kind};
 use crate::graph::{Command, Effect};
 use crate::read::{Form, read};
 use crate::registry;
-use crate::ty::Value;
+use crate::ty::{Type, Value};
 
 mod commands;
 
@@ -50,20 +48,21 @@ pub(crate) enum Step {
     Say(Vec<String>),
 }
 
-/// `(input x 0)`: a new input whose type is the literal's.
-fn input(env: &Env, name: &Form, literal: &Form) -> Checked<Step> {
+/// `(input s Int)`: a new input stream of that type.
+fn input(env: &Env, name: &Form, ty: &Form) -> Checked<Step> {
     let name = fresh(env, name)?.to_string();
-    let literal = literal_of(literal)?;
-    let shown = format!("(input {literal})");
-    Ok(Step::Send(Command::Input {
-        name,
-        literal,
-        shown,
-    }))
+    let named = match ty {
+        Form::Symbol(ty) => Type::named(ty),
+        _ => None,
+    };
+    let ty = named
+        .ok_or_else(|| format!("{ty} is not a type: an input is a stream of Int, Bool or Str"))?;
+    let shown = format!("(input {ty})");
+    Ok(Step::Send(Command::Input { name, ty, shown }))
 }
 
-/// `(tick t 1000)`: an `Int` input that a timer sets to 1, 2, 3, ...,
-/// one every 1000 ms, starting at 0.
+/// `(tick t 1000)`: an `Int` stream that a timer sends 1, 2, 3, ... to,
+/// one every 1000 ms.
 fn tick(env: &Env, name: &Form, period: &Form) -> Checked<Step> {
     let name = fresh(env, name)?.to_string();
     let period = match period {
@@ -78,7 +77,7 @@ fn tick(env: &Env, name: &Form, period: &Form) -> Checked<Step> {
     }))
 }
 
-/// `(def y (lift (fn [a] (f a)) x))` or `(def y x)`, of a new name or an
+/// `(def y (lift (fn [a] (f a)) x))`, `(def c (hold s 0))` or `(def y x)`, of a new name or an
 /// existing one.
 fn def(env: &Env, name: &Form, definition: &Form) -> Checked<Step> {
     let shown = definition.to_string();
@@ -88,8 +87,8 @@ fn def(env: &Env, name: &Form, definition: &Form) -> Checked<Step> {
     };
     let Some(binding) = bound else {
         let name = fresh(env, name)?.to_string();
-        let (ty, def) = check(env, definition, Scope::Top)?;
-        let uses = uses(definition);
+        let (ty, def) = check::definition(env, definition, Some(&name))?;
+        let uses = uses(env, definition);
         return Ok(Step::Send(Command::Define {
             name,
             ty,
@@ -104,8 +103,8 @@ fn def(env: &Env, name: &Form, definition: &Form) -> Checked<Step> {
         ));
     };
     let (name, ty) = (binding.name.clone(), binding.ty);
-    let (new_ty, def) = check(env, definition, Scope::Top)?;
-    let uses = uses(definition);
+    let (new_ty, def) = check::definition(env, definition, None)?;
+    let uses = uses(env, definition);
     // 3: no cycle, through the definitions the bindings have now.
     if let Some(cycle) = cycle(env, &name, &uses) {
         return Err(format!(
@@ -153,24 +152,25 @@ fn defgraph(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step>
     })))
 }
 
-/// `(set x 5)`: a value for an input, routed to it by its key.
-fn set(env: &Env, name: &Form, literal: &Form) -> Checked<Step> {
+/// `(send s 5)`: an event for an input stream, routed to it by its key.
+fn send(env: &Env, name: &Form, literal: &Form) -> Checked<Step> {
     let binding = lookup(env, name)?;
     let name = &binding.name;
     let key = match binding.kind {
         Kind::Input(key) => key,
-        Kind::Tick(_) => return Err(format!("{name} is a tick, which its timer sets")),
+        Kind::Tick(_) => return Err(format!("{name} is a tick, and only its timer sends to it")),
         Kind::Defined(_) => return Err(format!("{name} is not an input")),
     };
     let ty = binding.ty;
     let literal = literal_of(literal)?;
-    if literal.ty() != ty {
+    if literal.ty() != ty.carries() {
         return Err(format!("{name} is {ty}, and {literal} is {}", literal.ty()));
     }
-    Ok(Step::Send(Command::Set { key, literal }))
+    Ok(Step::Send(Command::Send { key, literal }))
 }
 
-/// `(watch y)`: prints `y = value` now and at every step.
+/// `(watch y)`: prints `y = value` now and at every step of a cell, and at
+/// every event of a stream.
 fn watch(env: &Env, name: &Form) -> Checked<Step> {
     let binding = lookup(env, name)?;
     if env.watched(&binding.name) {

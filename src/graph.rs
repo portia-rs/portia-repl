@@ -13,37 +13,51 @@
 //! stream, which a listener buffers for the REPL.
 //!
 //! Each binding that changes after it's made selects its own key from the
-//! router: an input's selects its sets, and a defined binding's its
-//! redefinitions. Its node is a `switch_cell` over a hold of its current
-//! definition, a cell of cells. The hold is fed by a construct over its
-//! select, so a redefinition is one command: the construct builds the new
-//! definition, the hold takes it, and the switch moves to it at commit,
-//! in the transaction that also records it in `Env`. Dependents name the
-//! switch, never the definition behind it.
+//! router: an input's selects its events, and a defined binding's its
+//! redefinitions. A defined binding's node is a switch over a hold of its
+//! current definition: a `switch_cell` over a cell of cells, or a shared
+//! `switch_stream` over a cell of streams. The hold is fed by a construct
+//! over its select, so a redefinition is one command: the construct builds
+//! the new definition, the hold takes it, and the switch moves to it at
+//! commit, in the transaction that also records it in `Env`. Dependents
+//! name the switch, never the definition behind it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use portia::{BuildContext, Builder, Cell, Input, Lift, Runtime, Source, Stream};
+use portia::{BuildContext, Builder, Cell, Input, Lift, Runtime, Shared, Source, Stream};
 
 use crate::env::{Binding, Change, Env, Graphdef, Kind};
 use crate::func::Func;
 use crate::interpret::{line, split};
 use crate::route::{Key, Router};
-use crate::ty::{Node, Type, Value};
+use crate::ty::{Node, NodeType, Type, Value};
 
 /// What a `def` asks the graph to build: a tree whose leaves are bindings,
-/// literals and parameters, and whose inner nodes are lifts and `defgraph`
-/// calls.
+/// literals and parameters, and whose inner nodes are combinators and
+/// `defgraph` calls. A hold can only be the root.
 #[derive(Debug)]
 pub enum Def {
     /// A function lifted over cells, each a definition of its own.
     Lift(Func, Vec<Def>),
+    /// A function of each of a stream's events and the values of cells: a
+    /// `snapshot`, or a `map` if there are none.
+    Snapshot(Func, Box<Def>, Vec<Def>),
+    /// The events of a stream that a function of each, and of the values of
+    /// cells, says to keep.
+    Filter(Func, Box<Def>, Vec<Def>),
+    /// The events of two streams, with a function to make one of two that
+    /// are simultaneous.
+    Merge(Func, Box<Def>, Box<Def>),
+    /// A stream held in a cell.
+    Hold(Box<Def>, Initial),
     /// A `defgraph` called with arguments: each is built once, and the
     /// body's [`Param`](Def::Param)s share it.
     Call(Vec<Def>, Box<Def>),
-    /// An argument of the innermost call, by position.
+    /// An argument of the innermost call, by position. Outside a call, the
+    /// one parameter is the binding being defined, which only a new hold can
+    /// name.
     Param(usize),
     /// An existing binding.
     Binding(Node),
@@ -51,14 +65,50 @@ pub enum Def {
     Literal(Value),
 }
 
+/// Where a hold starts.
+#[derive(Debug)]
+pub enum Initial {
+    /// At a literal.
+    Literal(Value),
+    /// At the value a cell has when the hold is built: a binding's, for a
+    /// `sample`, or a binding's initial-value slot, for a `default`. It's
+    /// read once, and the hold doesn't follow it.
+    Sample(Cell<Value>),
+}
+
+impl Initial {
+    /// The value. A sample is the cell's from the start of the transaction,
+    /// so a hold and its slot, which each ask, get the same one.
+    fn value(&self, b: &BuildContext) -> Value {
+        match self {
+            Initial::Literal(value) => value.clone(),
+            Initial::Sample(cell) => cell.sample(b).clone(),
+        }
+    }
+}
+
 impl Def {
-    /// Builds the definition's cell: a cell for each lift, its function and
-    /// each literal in it, and none for a binding it names. The cells under the
-    /// top one are plain, with no binding's switch: nothing names them, so
-    /// nothing redefines them. It borrows the definition, which a command
-    /// holds behind an `Rc`.
+    /// Builds the definition's node: one for each combinator, or two for a
+    /// merge, its function and each literal in it, and none for a binding it
+    /// names. The nodes under the top one are plain, with no binding's switch:
+    /// nothing names them, so nothing redefines them. It borrows the
+    /// definition, which a command holds behind an `Rc`.
     pub fn build(&self, b: &mut BuildContext) -> Node {
         self.build_with(b, &[])
+    }
+
+    /// The definition's initial-value slot, if it's a hold: a cell that keeps
+    /// the value the hold started at. The root construct makes it, apart from
+    /// the hold, because it's what tells [`Env`], and a redefinition's hold
+    /// is built in the binding's own construct.
+    fn slot(&self, b: &mut BuildContext) -> Option<Cell<Value>> {
+        match self {
+            Def::Hold(_, initial) => {
+                let value = initial.value(b);
+                Some(b.constant(value))
+            }
+            _ => None,
+        }
     }
 
     /// [`build`](Def::build), inside a call whose arguments are `params`.
@@ -67,7 +117,29 @@ impl Def {
             Def::Lift(func, args) => {
                 let func = b.constant(func.clone());
                 let args = build_all(b, args, params);
-                lift(b, func, &args)
+                let args: Vec<_> = args.into_iter().map(Node::cell).collect();
+                Node::Cell(lift(b, func, &args))
+            }
+            Def::Snapshot(func, stream, cells) => {
+                let call = |args: Vec<Value>, func: &Func| Some(func.call(&args));
+                Node::Stream(over_events(b, params, (func, stream, cells), call))
+            }
+            Def::Filter(func, stream, cells) => {
+                let keep = |mut args: Vec<Value>, func: &Func| {
+                    func.call(&args).bool().then(|| args.swap_remove(0))
+                };
+                Node::Stream(over_events(b, params, (func, stream, cells), keep))
+            }
+            Def::Merge(func, left, right) => {
+                let func = b.constant(func.clone());
+                let left = left.build_with(b, params).stream();
+                let right = right.build_with(b, params).stream();
+                Node::Stream(merge(b, func, left, right))
+            }
+            Def::Hold(stream, initial) => {
+                let stream = stream.build_with(b, params).stream();
+                let initial = initial.value(b);
+                Node::Cell(stream.hold(b, initial))
             }
             Def::Call(args, body) => {
                 let args = build_all(b, args, params);
@@ -75,7 +147,7 @@ impl Def {
             }
             Def::Param(i) => params[*i],
             Def::Binding(node) => *node,
-            Def::Literal(value) => b.constant(value.clone()),
+            Def::Literal(value) => Node::Cell(b.constant(value.clone())),
         }
     }
 }
@@ -86,7 +158,7 @@ fn build_all(b: &mut BuildContext, defs: &[Def], params: &[Node]) -> Vec<Node> {
 
 /// The function in `func` over the cells of its arguments: one node, which
 /// reads the function and the arguments, so either stepping steps it.
-fn lift(b: &mut BuildContext, func: Cell<Func>, args: &[Node]) -> Node {
+fn lift(b: &mut BuildContext, func: Cell<Func>, args: &[Cell<Value>]) -> Cell<Value> {
     match *args {
         [v1] => (func, v1).lift(b, |f, v1| f.call(core::slice::from_ref(v1))),
         [v1, v2] => (func, v1, v2).lift(b, |f, v1, v2| f.call(&[v1.clone(), v2.clone()])),
@@ -107,16 +179,105 @@ fn lift(b: &mut BuildContext, func: Cell<Func>, args: &[Node]) -> Node {
     }
 }
 
+/// What `fire` makes, if anything, of each event of a stream and the values
+/// the cells had at the start of its transaction, which it's given with the
+/// function: one node, which only the stream fires, and the function's.
+///
+/// Portia's `snapshot` reads one cell and is no node of its own, so this
+/// chains one for each cell, gathering the values, and a last for the
+/// function.
+fn over_events(
+    b: &mut BuildContext,
+    params: &[Node],
+    (func, stream, cells): (&Func, &Def, &[Def]),
+    fire: impl Fn(Vec<Value>, &Func) -> Option<Value> + 'static,
+) -> Shared<Value> {
+    fn gather(mut args: Vec<Value>, value: &Value) -> Vec<Value> {
+        args.push(value.clone());
+        args
+    }
+    let func = b.constant(func.clone());
+    let args = stream
+        .build_with(b, params)
+        .stream()
+        .map(|event| vec![event]);
+    let cells = build_all(b, cells, params);
+    let cells: Vec<_> = cells.into_iter().map(Node::cell).collect();
+    match *cells {
+        [] => fired(b, args, func, fire),
+        [c1] => fired(b, args.snapshot(c1, gather), func, fire),
+        [c1, c2] => {
+            let args = args.snapshot(c1, gather).snapshot(c2, gather);
+            fired(b, args, func, fire)
+        }
+        [c1, c2, c3] => {
+            let args = args.snapshot(c1, gather).snapshot(c2, gather);
+            fired(b, args.snapshot(c3, gather), func, fire)
+        }
+        [c1, c2, c3, c4] => {
+            let args = args.snapshot(c1, gather).snapshot(c2, gather);
+            let args = args.snapshot(c3, gather).snapshot(c4, gather);
+            fired(b, args, func, fire)
+        }
+        [c1, c2, c3, c4, c5] => {
+            let args = args.snapshot(c1, gather).snapshot(c2, gather);
+            let args = args.snapshot(c3, gather).snapshot(c4, gather);
+            fired(b, args.snapshot(c5, gather), func, fire)
+        }
+        #[expect(
+            clippy::unreachable,
+            reason = "the checks give a snapshot or a filter at most five cells, and a map none"
+        )]
+        _ => unreachable!("portia-repl: a function of {} cells", cells.len()),
+    }
+}
+
+/// The end of a chain that gathers a function's arguments: the node.
+fn fired(
+    b: &mut BuildContext,
+    args: impl Source<Event = Vec<Value>> + 'static,
+    func: Cell<Func>,
+    fire: impl Fn(Vec<Value>, &Func) -> Option<Value> + 'static,
+) -> Shared<Value> {
+    args.snapshot(func, fire).filter_map(|fired| fired).share(b)
+}
+
+/// The events of both streams, and one from the function in `func` where
+/// both fire: three nodes, with the function's. Portia's `merge` can't read
+/// a cell, so it only pairs what's simultaneous, and a snapshot of the
+/// function, in the node that shares the result, does the rest.
+fn merge(
+    b: &mut BuildContext,
+    func: Cell<Func>,
+    left: Shared<Value>,
+    right: Shared<Value>,
+) -> Shared<Value> {
+    let right = right.map(|event| vec![event]);
+    left.map(|event| vec![event])
+        .merge(b, right, |mut both, right| {
+            both.extend(right);
+            both
+        })
+        .snapshot(func, |mut events, func: &Func| {
+            if events.len() == 1 {
+                events.swap_remove(0)
+            } else {
+                func.call(&events)
+            }
+        })
+        .share(b)
+}
+
 /// An event of the root construct, with what [`Env`] records of it.
 #[derive(Debug)]
 pub enum Command {
-    /// An input cell starting at the literal.
+    /// An input stream of the type.
     Input {
         name: String,
-        literal: Value,
+        ty: Type,
         shown: String,
     },
-    /// An `Int` input starting at 0, whose timer the REPL starts.
+    /// An `Int` stream, whose timer the REPL starts.
     Tick {
         name: String,
         shown: String,
@@ -125,13 +286,13 @@ pub enum Command {
     /// A defined binding.
     Define {
         name: String,
-        ty: Type,
+        ty: NodeType,
         def: Def,
         shown: String,
         uses: Vec<String>,
     },
-    /// A value for the input whose key this is.
-    Set { key: Key, literal: Value },
+    /// An event for the input whose key this is.
+    Send { key: Key, literal: Value },
     /// A new definition for the defined binding whose key this is.
     Redefine {
         name: String,
@@ -153,7 +314,7 @@ impl Command {
     /// exists.
     fn key(&self) -> Option<Key> {
         match self {
-            Command::Set { key, .. } | Command::Redefine { key, .. } => Some(*key),
+            Command::Send { key, .. } | Command::Redefine { key, .. } => Some(*key),
             _ => None,
         }
     }
@@ -246,7 +407,7 @@ impl Default for Graph {
 
 /// The root construct's closure: what a command makes, what `Env` records
 /// of it, and what it asks the REPL to do: start a tick's timer, or add or
-/// remove a watch's listener. A set makes nothing here; its input's select
+/// remove a watch's listener. A send makes nothing here; its input's select
 /// takes it.
 fn make(
     b: &mut BuildContext,
@@ -258,22 +419,15 @@ fn make(
         ty,
         node,
         kind,
+        initial: None,
         shown: shown.clone(),
         uses,
     };
     let change = match command {
-        Command::Input {
-            name,
-            literal,
-            shown,
-        } => {
-            let (key, sets) = router.select_fresh(b);
-            let values = sets.filter_map(|command| match &*command {
-                Command::Set { literal, .. } => Some(literal.clone()),
-                _ => None,
-            });
-            let node = values.hold(b, literal.clone());
-            let ty = literal.ty();
+        Command::Input { name, ty, shown } => {
+            let (key, sends) = router.select_fresh(b);
+            let node = Node::Stream(sends.filter_map(sent).share(b));
+            let ty = NodeType::Stream(*ty);
             Change::Bind(binding(name, ty, node, Kind::Input(key), shown, Vec::new()))
         }
         Command::Tick {
@@ -282,9 +436,10 @@ fn make(
             period,
         } => {
             // The clock counts in `i64`, and the graph carries values.
-            let (cell, input) = b.input_cell(0i64);
-            let node = cell.map_cell(b, |&n| Value::Int(n));
-            let change = binding(name, Type::Int, node, Kind::Tick(input), shown, Vec::new());
+            let (counts, input) = b.input::<i64>();
+            let node = Node::Stream(counts.map(Value::Int).share(b));
+            let ty = NodeType::Stream(Type::Int);
+            let change = binding(name, ty, node, Kind::Tick(input), shown, Vec::new());
             let timer = Effect::StartTimer {
                 period: *period,
                 input,
@@ -298,23 +453,35 @@ fn make(
             shown,
             uses,
         } => {
-            let first = def.build(b);
             let (key, redefinitions) = router.select_fresh(b);
-            let node = bind(b, first, redefinitions);
-            Change::Bind(binding(
-                name,
-                *ty,
-                node,
-                Kind::Defined(key),
-                shown,
-                uses.clone(),
-            ))
+            let node = if let Def::Hold(..) = def {
+                // A new hold may read itself, before there's a node to name.
+                // If it does, it keeps the loop's node until it's redefined.
+                let (itself, itself_loop) = b.cell_loop::<Value>();
+                let first = def.build_with(b, &[Node::Cell(itself)]);
+                let node = bind(b, first, redefinitions);
+                itself_loop.close(b, node.cell());
+                node
+            } else {
+                let first = def.build(b);
+                bind(b, first, redefinitions)
+            };
+            let initial = def.slot(b);
+            Change::Bind(Binding {
+                initial,
+                ..binding(name, *ty, node, Kind::Defined(key), shown, uses.clone())
+            })
         }
-        Command::Set { .. } => return (None, None),
+        Command::Send { .. } => return (None, None),
         Command::Redefine {
-            name, shown, uses, ..
+            name,
+            def,
+            shown,
+            uses,
+            ..
         } => Change::Describe {
             name: name.clone(),
+            initial: def.slot(b),
             shown: shown.clone(),
             uses: uses.clone(),
         },
@@ -334,20 +501,47 @@ fn make(
     (Some(change), None)
 }
 
-/// The cell of cells under a binding: its select of redefinitions, a
-/// construct that builds each, a hold of the current one, and the switch
-/// dependents name. Four nodes, besides the definition's own. The checks
-/// gave every redefinition the binding's type.
+/// The value a command sends to the input its key selected.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "a stream's filter_map passes its event by value"
+)]
+fn sent(command: Rc<Command>) -> Option<Value> {
+    match &*command {
+        Command::Send { literal, .. } => Some(literal.clone()),
+        _ => None,
+    }
+}
+
+/// The switch under a binding: its select of redefinitions, a construct
+/// that builds each, a hold of the current one, and the switch dependents
+/// name. Four nodes, besides the definition's own, and a fifth for a
+/// stream, whose switch has to be shared to have more than one dependent.
+/// The checks gave every redefinition the binding's type.
 fn bind(b: &mut BuildContext, first: Node, redefinitions: Stream<Rc<Command>>) -> Node {
-    let definitions = redefinitions.construct(b, move |b, command| {
-        #[expect(
-            clippy::unreachable,
-            reason = "the router hands a defined binding only commands with its key, and only Redefine carries one"
-        )]
-        let Command::Redefine { def, .. } = &*command else {
-            unreachable!("portia-repl: the checks sent {command:?} to a defined binding")
-        };
-        def.build(b)
-    });
-    definitions.hold(b, first).switch_cell(b)
+    match first {
+        Node::Cell(first) => {
+            let definitions: Stream<Cell<Value>> =
+                redefinitions.construct(b, |b, command| redefinition(&command).build(b).cell());
+            Node::Cell(definitions.hold(b, first).switch_cell(b))
+        }
+        Node::Stream(first) => {
+            let definitions: Stream<Shared<Value>> =
+                redefinitions.construct(b, |b, command| redefinition(&command).build(b).stream());
+            let current = definitions.hold(b, first).switch_stream(b);
+            Node::Stream(current.share(b))
+        }
+    }
+}
+
+/// The definition a redefinition carries.
+fn redefinition(command: &Command) -> &Def {
+    #[expect(
+        clippy::unreachable,
+        reason = "the router hands a defined binding only commands with its key, and only Redefine carries one"
+    )]
+    let Command::Redefine { def, .. } = command else {
+        unreachable!("portia-repl: the checks sent {command:?} to a defined binding")
+    };
+    def
 }

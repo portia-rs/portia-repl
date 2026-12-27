@@ -1,9 +1,9 @@
-//! The value language: what a `fn` in a lift's function slot compiles to.
+//! The value language: what a `fn` in a combinator's function slot compiles to.
 //!
 //! A [`Func`] is a tree, not a closure, so it's data: the graph holds it in
-//! a constant cell, the lift reads it from there, and an editor can one day
-//! show it. The checks typed every node of the tree against the cells it's
-//! lifted over, so evaluating it trusts the types as registry functions do.
+//! a constant cell, the node reads it from there, and an editor can one day
+//! show it. The checks typed every node of the tree against what it's
+//! applied to, so evaluating it trusts the types as registry functions do.
 
 use std::rc::Rc;
 

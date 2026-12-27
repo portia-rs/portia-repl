@@ -162,11 +162,21 @@ producer of a value that sends it, and only I/O code can send.
 - A user input's value arrives inside a line, `(set x 5)`, so the graph is
   already holding it. The input is a hold over its routed sets, with no `Input`
   of its own.
+
+  > **2026-12-27 (after the decision):** an input is a stream now, as record
+  > 0003 has it, and the line is `(send x 5)`. The input is its routed sends,
+  > shared, and a `hold` over them is a binding of its own. It still has no
+  > `Input`.
+
 - A tick's value comes from a timer thread, so each timer gets its own
   `Input<i64>`. The `tick` construct builds an input cell, puts the cell in
   `Env`, and emits the token in a `StartTimer` effect. The driver hands it to
   `Clock::start`, whose signature stays as it is. The construct doesn't anchor
   the token: `Env` is what keeps it alive.
+
+  > **2026-12-27 (after the decision):** a tick is a stream too, so the
+  > construct builds an input and a shared stream over it, and `Env` holds
+  > that. The rest is as it was.
 
 **The graph decides, and the driver holds the resources.** A timer thread and
 a listener are I/O, so they live outside the graph, but whether one starts is

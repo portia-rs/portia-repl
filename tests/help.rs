@@ -10,20 +10,27 @@ use portia_repl::registry;
 const WORD_FOR_MOD_N: &str = "(defgraph word-for-mod-n [x n word] (lift (fn [x n word] (if (eq (mod x n) 0) word \"\")) x n word))";
 
 const COMMANDS: [&str; 9] = [
-    "(input name literal)               declare an input; `literal` gives its type",
-    "(tick name ms)                     an `Int` input a timer counts up, one step every `ms`",
-    "(set name literal)                 send a value to an input",
+    "(input name type)                  declare an input stream",
+    "(tick name ms)                     an `Int` stream a timer counts on, once every `ms`",
+    "(send name literal)                send an event to an input stream",
     "(def name expr)                    bind `name` to an expression, or rebind it",
     "(defgraph name [param ...] expr)   name a piece of graph, built afresh at each call",
-    "(watch name)                       print a binding's value now and at every step",
+    "(watch name)                       print a cell's value now and at every step, or a stream's events",
     "(unwatch name)                     stop printing a binding's value",
     "(graph)                            list every defgraph and binding",
     "(help topic)                       this help",
 ];
 
-const FNS: [&str; 19] = [
-    "(lift (fn [param ...] expr) cell ...)   a cell of `expr`, over the values of the cells",
-    "(fn [param ...] expr)                   a function of values, in a lift's function slot",
+const FNS: [&str; 26] = [
+    "(lift (fn [param ...] expr) cell ...)              a cell of `expr`, over the values of the cells",
+    "(map (fn [param] expr) stream)                     a stream of `expr`, over the stream's events",
+    "(snapshot (fn [param ...] expr) stream cell ...)   a map that also reads the values of cells",
+    "(filter (fn [param ...] expr) stream cell ...)     the stream's events for which `expr` is true",
+    "(merge (fn [left right] expr) stream stream)       the events of both streams, with `expr` where both fire",
+    "(hold stream initial)                              a cell of the stream's latest event, starting at `initial`",
+    "(sample cell)                                      the cell's value now, for a hold to start at",
+    "(default hold)                                     the value the hold started at, for a hold to start at",
+    "(fn [param ...] expr)                              a function of values, in a combinator's function slot",
     "",
     "(add a b)    (Int, Int) -> Int         `a` + `b`, wrapping on overflow",
     "(sub a b)    (Int, Int) -> Int         `a` - `b`, wrapping on overflow",
@@ -49,7 +56,7 @@ fn a_bare_help_lists_the_topics() {
         Repl::new().run("(help)"),
         [
             "(help commands)   every command, one line each",
-            "(help fns)        lift and fn, every function, and your defgraphs",
+            "(help fns)        every form, every function, and your defgraphs",
             "(help all)        both lists",
             "(help name)       one command or function in detail",
         ]
@@ -91,10 +98,10 @@ fn help_shows_a_command_in_detail() {
         [
             "(def name expr)",
             "",
-            "Binds `name` to `expr`. `expr` can be a literal, a binding's name, a",
-            "`lift`, or a defgraph's call `(g arg ...)`, whose arguments are",
-            "expressions too. Each lift and literal builds a cell, and only `name`",
-            "is a binding.",
+            "Binds `name` to `expr`. `expr` can be a literal, a binding's name,",
+            "one of the forms `(help fns)` lists, or a defgraph's call",
+            "`(g arg ...)`. Their arguments are expressions too. Each one builds",
+            "nodes, and only `name` is a binding.",
             "",
             "Redefining a name swaps its definition in place, under anything",
             "running, and everything downstream follows. The type must stay the",
@@ -156,8 +163,8 @@ fn every_command_and_function_has_help_that_starts_with_its_usage() {
         .chain(fns.iter().filter(|line| line.starts_with('(')))
         .map(|line| line.split("   ").next().unwrap().to_string())
         .collect::<Vec<_>>();
-    // Nine commands, two forms, and fourteen names in the registry.
-    assert_eq!(usages.len(), 9 + 2 + 14);
+    // Nine commands, nine forms, and fourteen names in the registry.
+    assert_eq!(usages.len(), 9 + 9 + 14);
     for usage in usages {
         let name = usage[1..].split([' ', ')']).next().unwrap();
         let detail = repl.run(&format!("(help {name})"));
@@ -185,18 +192,23 @@ fn the_signatures_of_one_name_share_their_help() {
 fn the_commands_and_the_topics_are_reserved_and_parameters_may_use_them() {
     let (mut repl, ticks) = with_manual_clock();
     let commands = [
-        "input", "tick", "set", "def", "defgraph", "watch", "unwatch", "graph", "help",
+        "input", "tick", "send", "def", "defgraph", "watch", "unwatch", "graph", "help",
     ];
     for (words, what) in [
         (&commands[..], "a command"),
-        (&["lift", "fn"][..], "a form"),
+        (
+            &[
+                "lift", "map", "snapshot", "filter", "merge", "hold", "sample", "default", "fn",
+            ][..],
+            "a form",
+        ),
         (&["commands", "fns", "all"][..], "a help topic"),
     ] {
         for word in words {
             let refused = format!("error: {word} is {what}, and cannot be a name");
             for line in [
                 format!("(def {word} 1)"),
-                format!("(input {word} 1)"),
+                format!("(input {word} Int)"),
                 format!("(tick {word} 10)"),
                 format!("(defgraph {word} [a] a)"),
             ] {
@@ -221,7 +233,8 @@ fn the_commands_and_the_topics_are_reserved_and_parameters_may_use_them() {
 #[test]
 fn help_is_refused_for_what_it_does_not_know() {
     let mut repl = Repl::new();
-    repl.run("(input x 1)");
+    repl.run("(input x-in Int)");
+    repl.run("(def x (hold x-in 1))");
     transcript(
         &mut repl,
         &[
@@ -253,7 +266,8 @@ fn help_is_refused_for_what_it_does_not_know() {
 fn help_touches_nothing() {
     let mut repl = Repl::new();
     for line in [
-        "(input x 1)",
+        "(input x-in Int)",
+        "(def x (hold x-in 1))",
         WORD_FOR_MOD_N,
         "(def fizz (word-for-mod-n x 3 \"Fizz\"))",
     ] {

@@ -18,7 +18,8 @@ fn repl(lines: &[&str]) -> Repl {
 #[test]
 fn a_redefinition_reaches_watched_dependents_without_a_new_watch() {
     let mut repl = repl(&[
-        "(input a 1)",
+        "(input a-in Int)",
+        "(def a (hold a-in 1))",
         "(def b (lift (fn [a] (add a a)) a))",
         "(def c (lift (fn [a b] (mul a b)) a b))",
     ]);
@@ -28,17 +29,18 @@ fn a_redefinition_reaches_watched_dependents_without_a_new_watch() {
             ("(watch c)", &["c = 2"]),
             // The switch steps at the redefinition, so `c` does too.
             ("(def b (lift (fn [a] (mul a a)) a))", &["c = 1"]),
-            ("(set a 3)", &["c = 27"]),
+            ("(send a-in 3)", &["c = 27"]),
             ("(def b 10)", &["c = 30"]),
-            ("(set a 4)", &["c = 40"]),
+            ("(send a-in 4)", &["c = 40"]),
         ],
     );
     assert_eq!(
         listing(&mut repl),
         [
-            "a : Int = (input 1)",
-            "b : Int = 10",
-            "c : Int = (lift (fn [a b] (mul a b)) a b)"
+            "a-in : Stream Int = (input Int)",
+            "a : Cell Int = (hold a-in 1)",
+            "b : Cell Int = 10",
+            "c : Cell Int = (lift (fn [a b] (mul a b)) a b)"
         ]
     );
 }
@@ -46,7 +48,8 @@ fn a_redefinition_reaches_watched_dependents_without_a_new_watch() {
 #[test]
 fn a_watched_binding_redefined_prints_its_new_value() {
     let mut repl = repl(&[
-        "(input a 4)",
+        "(input a-in Int)",
+        "(def a (hold a-in 4))",
         "(def b (lift (fn [a] (add a 1)) a))",
         "(def d b)",
     ]);
@@ -56,7 +59,7 @@ fn a_watched_binding_redefined_prints_its_new_value() {
             ("(watch b)", &["b = 5"]),
             ("(watch d)", &["d = 5"]),
             ("(def b (lift (fn [a] (neg a)) a))", &["b = -4", "d = -4"]),
-            ("(set a 5)", &["b = -5", "d = -5"]),
+            ("(send a-in 5)", &["b = -5", "d = -5"]),
         ],
     );
 }
@@ -66,7 +69,8 @@ fn a_redefinition_to_an_equal_value_is_still_a_step() {
     // A switch steps whenever it moves, to an equal value too, and a step
     // to an equal value is a step (RFD 2): the watch prints it again.
     let mut repl = repl(&[
-        "(input a 2)",
+        "(input a-in Int)",
+        "(def a (hold a-in 2))",
         "(def b (lift (fn [a] (add a a)) a))",
         "(def c (lift (fn [a b] (mul a b)) a b))",
     ]);
@@ -83,7 +87,8 @@ fn a_redefinition_to_an_equal_value_is_still_a_step() {
 #[test]
 fn a_cycle_creating_redefinition_is_rejected_and_leaves_the_graph_unchanged() {
     let mut repl = repl(&[
-        "(input a 1)",
+        "(input a-in Int)",
+        "(def a (hold a-in 1))",
         "(def x (lift (fn [a] (add a 1)) a))",
         "(def y (lift (fn [x] (add x 1)) x))",
         "(def z y)",
@@ -112,13 +117,14 @@ fn a_cycle_creating_redefinition_is_rejected_and_leaves_the_graph_unchanged() {
     );
     assert_eq!(listing(&mut repl), before);
     assert_eq!(repl.live_nodes(), nodes);
-    transcript(&mut repl, &[("(set a 5)", &["z = 7"])]);
+    transcript(&mut repl, &[("(send a-in 5)", &["z = 7"])]);
 }
 
 #[test]
 fn the_cycle_check_reads_the_definitions_bindings_have_now() {
     let mut repl = repl(&[
-        "(input a 1)",
+        "(input a-in Int)",
+        "(def a (hold a-in 1))",
         "(def x (lift (fn [a] (add a 1)) a))",
         "(def y (lift (fn [x] (add x 1)) x))",
     ]);
@@ -141,8 +147,10 @@ fn the_cycle_check_reads_the_definitions_bindings_have_now() {
 #[test]
 fn a_type_changing_redefinition_is_rejected_and_leaves_the_graph_unchanged() {
     let mut repl = repl(&[
-        "(input a 1)",
-        "(input p true)",
+        "(input a-in Int)",
+        "(def a (hold a-in 1))",
+        "(input p-in Bool)",
+        "(def p (hold p-in true))",
         "(def b (lift (fn [a] (add a 1)) a))",
         "(def c (lift (fn [b] (mul b 2)) b))",
     ]);
@@ -154,10 +162,13 @@ fn a_type_changing_redefinition_is_rejected_and_leaves_the_graph_unchanged() {
         &[
             (
                 "(def b (lift (fn [a] (eq a 1)) a))",
-                &["error: b is Int, and (lift (fn [a] (eq a 1)) a) is Bool"],
+                &["error: b is Cell Int, and (lift (fn [a] (eq a 1)) a) is Cell Bool"],
             ),
-            ("(def b p)", &["error: b is Int, and p is Bool"]),
-            ("(def b true)", &["error: b is Int, and true is Bool"]),
+            ("(def b p)", &["error: b is Cell Int, and p is Cell Bool"]),
+            (
+                "(def b true)",
+                &["error: b is Cell Int, and true is Cell Bool"],
+            ),
             // The checks before it still come first.
             (
                 "(def b (lift (fn [a p] (and a p)) a p))",
@@ -167,12 +178,12 @@ fn a_type_changing_redefinition_is_rejected_and_leaves_the_graph_unchanged() {
     );
     assert_eq!(listing(&mut repl), before);
     assert_eq!(repl.live_nodes(), nodes);
-    transcript(&mut repl, &[("(set a 2)", &["c = 6"])]);
+    transcript(&mut repl, &[("(send a-in 2)", &["c = 6"])]);
 }
 
 #[test]
 fn an_input_is_not_redefined() {
-    let mut repl = repl(&["(input a 1)"]);
+    let mut repl = repl(&["(input a Int)"]);
     transcript(
         &mut repl,
         &[(
@@ -184,7 +195,7 @@ fn an_input_is_not_redefined() {
 
 #[test]
 fn a_binding_costs_four_nodes_besides_its_definition() {
-    let mut repl = repl(&["(input a 1)"]);
+    let mut repl = repl(&["(input a-in Int)", "(def a (hold a-in 1))"]);
     let start = repl.live_nodes();
     repl.run("(def k 5)"); // a constant
     assert_eq!(repl.live_nodes(), start + 1 + 4);
@@ -203,7 +214,8 @@ fn a_binding_costs_four_nodes_besides_its_definition() {
 #[test]
 fn a_definition_left_behind_is_collected() {
     let mut repl = repl(&[
-        "(input a 1)",
+        "(input a-in Int)",
+        "(def a (hold a-in 1))",
         "(def b (lift (fn [a] (add a 1)) a))",
         "(def c (lift (fn [b] (mul b 2)) b))",
     ]);
