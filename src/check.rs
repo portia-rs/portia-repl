@@ -2,11 +2,11 @@
 //! registry, decided before anything touches the graph. Each is a function
 //! of the [`Env`] it checks against, and of nothing else.
 //!
-//! There are two languages. A graph expression, which `def` binds, builds
-//! cells: a literal, a binding, a `lift`, or a defgraph call. A value
-//! expression, a `fn`'s body, computes a value inside a lift: a literal, a
-//! parameter, or a registry function's call. Neither reaches into the
-//! other, except through a lift's function slot.
+//! There are two languages. A graph expression, which `def` binds, is a
+//! cell or a stream: a literal, a binding, a `lift`, or a defgraph call. A
+//! value expression, a `fn`'s body, computes a value inside a lift: a
+//! literal, a parameter, or a registry function's call. Neither reaches
+//! into the other, except through a lift's function slot.
 
 use std::collections::HashSet;
 
@@ -15,7 +15,7 @@ use crate::func::{Expr, Func};
 use crate::graph::Def;
 use crate::read::Form;
 use crate::registry::{self, Function};
-use crate::ty::{Type, Value};
+use crate::ty::{NodeType, Type, Value};
 
 pub(crate) type Checked<T> = Result<T, String>;
 
@@ -28,7 +28,7 @@ const MOST_CELLS: usize = 5;
 #[derive(Clone, Copy)]
 pub(crate) enum Scope<'a> {
     Top,
-    Body(&'a [String], &'a [Type]),
+    Body(&'a [String], &'a [NodeType]),
 }
 
 /// Checks what can be checked of a `defgraph`'s body without its
@@ -64,10 +64,12 @@ pub(crate) fn shape(env: &Env, graph: &str, params: &[String], body: &Form) -> C
 /// for one of the signatures of each function it calls. A defgraph's body
 /// checks with the arguments' types for its parameters. Returns the
 /// result's type and the definition.
-pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Type, Def)> {
+pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(NodeType, Def)> {
     let forms = match definition {
         Form::Vector(_) => return Err(format!("{definition} is not an expression")),
-        Form::Literal(literal) => return Ok((literal.ty(), Def::Literal(literal.clone()))),
+        Form::Literal(literal) => {
+            return Ok((NodeType::Cell(literal.ty()), Def::Literal(literal.clone())));
+        }
         Form::Symbol(name) => {
             return match scope {
                 Scope::Top => {
@@ -87,8 +89,9 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Type
         // A defgraph's body passed `shape`, so its lifts can't fail here.
         let lift = lift(env, args, None)?;
         let (types, cells) = check_all(env, lift.cells, scope)?;
+        let types = values_of(lift.cells, &types)?;
         let (ty, body) = value(lift.body, &lift.params, &types)?;
-        return Ok((ty, Def::Lift(Func::new(body), cells)));
+        return Ok((NodeType::Cell(ty), Def::Lift(Func::new(body), cells)));
     }
     let graph = graphdef(env, function, args.len())?;
     let (types, checked) = check_all(env, args, scope)?;
@@ -97,7 +100,20 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Type
     Ok((ty, Def::Call(checked, Box::new(body))))
 }
 
-fn check_all(env: &Env, forms: &[Form], scope: Scope) -> Checked<(Vec<Type>, Vec<Def>)> {
+/// The types of the values of a lift's `cells`, whose types are `types`,
+/// if each is a cell.
+fn values_of(cells: &[Form], types: &[NodeType]) -> Checked<Vec<Type>> {
+    cells
+        .iter()
+        .zip(types)
+        .map(|(form, ty)| match ty {
+            NodeType::Cell(ty) => Ok(*ty),
+            NodeType::Stream(_) => Err(format!("{form} is a stream, and a lift takes only cells")),
+        })
+        .collect()
+}
+
+fn check_all(env: &Env, forms: &[Form], scope: Scope) -> Checked<(Vec<NodeType>, Vec<Def>)> {
     let mut types = Vec::with_capacity(forms.len());
     let mut defs = Vec::with_capacity(forms.len());
     for form in forms {
@@ -222,6 +238,9 @@ fn value_shape(env: &Env, body: &Form, params: &[String], graph: Graph) -> Check
     match body {
         Form::Literal(_) => Ok(()),
         Form::Symbol(name) if params.contains(name) => Ok(()),
+        Form::Symbol(name) if env.binding(name).is_some_and(streams) => Err(format!(
+            "{name} is a stream, and a fn sees only its parameters"
+        )),
         Form::Symbol(name) if env.binding(name).is_some() => Err(match graph {
             Some((graph, cells)) if !cells.contains(name) => format!(
                 "{name} is a cell, and a fn sees only its parameters: \
@@ -263,6 +282,11 @@ fn value_shape(env: &Env, body: &Form, params: &[String], graph: Graph) -> Check
                 .try_for_each(|arg| value_shape(env, arg, params, graph))
         }
     }
+}
+
+/// Whether a binding is a stream.
+fn streams(binding: &Binding) -> bool {
+    matches!(binding.ty, NodeType::Stream(_))
 }
 
 /// Types a fn's body that passed [`value_shape`], with `types` for its

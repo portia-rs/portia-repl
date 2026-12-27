@@ -13,7 +13,7 @@ use crate::registry::{self, Function};
 use crate::check::{Checked, signature};
 use crate::env::Env;
 
-use super::{Step, def, defgraph, graph, input, set, tick, unwatch, watch};
+use super::{Step, def, defgraph, graph, input, send, set, tick, unwatch, watch};
 
 /// A command, its help, and what runs it.
 pub(super) struct Spec {
@@ -33,14 +33,18 @@ pub(super) struct Spec {
 const COMMANDS: &[Spec] = &[
     Spec {
         name: "input",
-        usage: "(input name literal)",
-        summary: "declare an input; `literal` gives its type",
+        usage: "(input name type)",
+        summary: "declare an input stream, or a cell with a literal for `type`",
         detail: &[
-            "Declares an input named `name`, starting at `literal`. Its type is",
-            "the literal's: an integer is `Int`, `true` or `false` is `Bool`, and",
-            "`\"text\"` is `Str`. Send it new values with `(set name literal)`. An",
-            "input cannot be redefined.",
+            "Declares an input stream named `name`, which carries values of `type`:",
+            "`Int`, `Bool` or `Str`. It has no value until `(send name literal)`",
+            "sends it one, and then only for that instant.",
             "",
+            "With a literal for `type`, it's a cell that starts at the literal and",
+            "has its type. `(set name literal)` gives it a new value. An input",
+            "cannot be redefined.",
+            "",
+            "    (input clicks Int)",
             "    (input n 0)",
             "    (input greeting \"hi\")",
         ],
@@ -62,12 +66,25 @@ const COMMANDS: &[Spec] = &[
         run: |env, args| tick(env, &args[0], &args[1]),
     },
     Spec {
+        name: "send",
+        usage: "(send name literal)",
+        summary: "send an event to an input stream",
+        detail: &[
+            "Sends `literal` to the input stream `name`, in a transaction of its",
+            "own. `literal` must have the type the stream carries.",
+            "",
+            "    (send clicks 1)",
+        ],
+        arity: (2, 2),
+        run: |env, args| send(env, &args[0], &args[1]),
+    },
+    Spec {
         name: "set",
         usage: "(set name literal)",
-        summary: "send a value to an input",
+        summary: "give an input cell a value",
         detail: &[
-            "Sends `literal` to the input `name`, in a transaction of its own.",
-            "`literal` must have the input's type, and a tick can't be set.",
+            "Gives the input cell `name` the value `literal`, in a transaction of",
+            "its own. `literal` must have the cell's type, and a tick can't be set.",
             "",
             "    (set n 5)",
         ],
@@ -115,9 +132,11 @@ const COMMANDS: &[Spec] = &[
     Spec {
         name: "watch",
         usage: "(watch name)",
-        summary: "print a binding's value now and at every step",
+        summary: "print a cell's value now and at every step, or a stream's events",
         detail: &[
-            "Prints `name = value` now, and again at every step of `name`.",
+            "Prints `name = value` now, and again at every step of `name`. If",
+            "`name` is a stream it has no value now, so it prints only when it",
+            "fires.",
             "",
             "    (watch label)",
         ],

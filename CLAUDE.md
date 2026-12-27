@@ -48,8 +48,8 @@ map:
    it prints, starts timers (`clock.rs`), and adds and removes watch listeners.
 
 The functions a lift's `fn` can call are in `registry.rs`, and `func.rs`
-evaluates a `fn`'s body. The types are the parallel enums `Type` and
-`Value` in `ty.rs`.
+evaluates a `fn`'s body. The types are in `ty.rs`: the parallel enums `Type`
+and `Value`, and `NodeType`, a cell or a stream of a `Type`.
 
 ### Invariants
 

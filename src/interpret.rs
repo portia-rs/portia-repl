@@ -9,11 +9,12 @@ use std::time::Duration;
 use crate::check::{
     Checked, Scope, check, cycle, fresh, literal_of, lookup, params_of, shape, uses,
 };
-use crate::env::{Env, Graphdef, Kind};
+use crate::env::{Binding, Env, Graphdef, Kind};
 use crate::graph::{Command, Effect};
 use crate::read::{Form, read};
 use crate::registry;
-use crate::ty::Value;
+use crate::route::Key;
+use crate::ty::{NodeType, Type, Value};
 
 mod commands;
 
@@ -50,10 +51,16 @@ pub(crate) enum Step {
     Say(Vec<String>),
 }
 
-/// `(input x 0)`: a new input whose type is the literal's.
-fn input(env: &Env, name: &Form, literal: &Form) -> Checked<Step> {
+/// `(input s Int)`: a new input stream of that type. Or `(input x 0)`: a
+/// new input cell, whose type is the literal's.
+fn input(env: &Env, name: &Form, start: &Form) -> Checked<Step> {
     let name = fresh(env, name)?.to_string();
-    let literal = literal_of(literal)?;
+    if let Form::Symbol(ty) = start {
+        let ty = Type::named(ty).ok_or_else(|| format!("{ty} is not a type or a literal"))?;
+        let shown = format!("(input {ty})");
+        return Ok(Step::Send(Command::InputStream { name, ty, shown }));
+    }
+    let literal = literal_of(start)?;
     let shown = format!("(input {literal})");
     Ok(Step::Send(Command::Input {
         name,
@@ -153,24 +160,54 @@ fn defgraph(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step>
     })))
 }
 
-/// `(set x 5)`: a value for an input, routed to it by its key.
+/// `(set x 5)`: a value for an input cell.
 fn set(env: &Env, name: &Form, literal: &Form) -> Checked<Step> {
+    let (binding, key) = input_of(env, name)?;
+    match binding.ty {
+        NodeType::Cell(ty) => value_for(binding, key, ty, literal),
+        NodeType::Stream(_) => Err(format!(
+            "{name} is a stream, and set is for cells: use (send {name} {literal})"
+        )),
+    }
+}
+
+/// `(send s 5)`: an event for an input stream.
+fn send(env: &Env, name: &Form, literal: &Form) -> Checked<Step> {
+    let (binding, key) = input_of(env, name)?;
+    match binding.ty {
+        NodeType::Stream(ty) => value_for(binding, key, ty, literal),
+        NodeType::Cell(_) => Err(format!(
+            "{name} is a cell, and send is for streams: use (set {name} {literal})"
+        )),
+    }
+}
+
+/// The input a form names, and its key.
+fn input_of<'e>(env: &'e Env, name: &Form) -> Checked<(&'e Binding, Key)> {
     let binding = lookup(env, name)?;
-    let name = &binding.name;
-    let key = match binding.kind {
-        Kind::Input(key) => key,
-        Kind::Tick(_) => return Err(format!("{name} is a tick, which its timer sets")),
-        Kind::Defined(_) => return Err(format!("{name} is not an input")),
-    };
-    let ty = binding.ty;
+    match binding.kind {
+        Kind::Input(key) => Ok((binding, key)),
+        Kind::Tick(_) => Err(format!("{name} is a tick, which its timer sets")),
+        Kind::Defined(_) => Err(format!("{name} is not an input")),
+    }
+}
+
+/// A literal for an input that carries `ty`, routed to it by its key.
+fn value_for(input: &Binding, key: Key, ty: Type, literal: &Form) -> Checked<Step> {
     let literal = literal_of(literal)?;
     if literal.ty() != ty {
-        return Err(format!("{name} is {ty}, and {literal} is {}", literal.ty()));
+        return Err(format!(
+            "{} is {}, and {literal} is {}",
+            input.name,
+            input.ty,
+            literal.ty()
+        ));
     }
     Ok(Step::Send(Command::Set { key, literal }))
 }
 
-/// `(watch y)`: prints `y = value` now and at every step.
+/// `(watch y)`: prints `y = value` now and at every step of a cell, and at
+/// every event of a stream.
 fn watch(env: &Env, name: &Form) -> Checked<Step> {
     let binding = lookup(env, name)?;
     if env.watched(&binding.name) {

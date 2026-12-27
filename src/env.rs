@@ -11,7 +11,7 @@ use portia::{Input, Trace};
 
 use crate::read::Form;
 use crate::route::Key;
-use crate::ty::{Node, Type};
+use crate::ty::{Node, NodeType};
 
 /// Every binding and defgraph, in the order they were made, and the names
 /// being watched.
@@ -72,11 +72,11 @@ impl Env {
     }
 }
 
-/// A name with a fixed [`Type`] and a [`Node`].
+/// A name with a fixed [`NodeType`] and a [`Node`].
 #[derive(Clone, Trace)]
 pub struct Binding {
     pub name: String,
-    pub ty: Type,
+    pub ty: NodeType,
     pub node: Node,
     pub kind: Kind,
     /// The definition as typed, for `graph`.
@@ -88,7 +88,8 @@ pub struct Binding {
 /// How a binding changes once it's made.
 #[derive(Clone, Copy, Trace)]
 pub enum Kind {
-    /// `set` sends to it, routed by its key.
+    /// `set` sends to it if it's a cell, and `send` if it's a stream,
+    /// routed by its key.
     Input(Key),
     /// Its timer sends to it.
     Tick(Input<i64>),
@@ -120,7 +121,7 @@ impl Graphdef {
 pub(crate) enum Change {
     /// A new binding.
     Bind(Binding),
-    /// A redefinition's new text and uses. Its new cell is built by the
+    /// A redefinition's new text and uses. Its new node is built by the
     /// binding's own construct, in the same transaction.
     Describe {
         name: String,

@@ -9,13 +9,14 @@ use portia_repl::registry;
 
 const WORD_FOR_MOD_N: &str = "(defgraph word-for-mod-n [x n word] (lift (fn [x n word] (if (eq (mod x n) 0) word \"\")) x n word))";
 
-const COMMANDS: [&str; 9] = [
-    "(input name literal)               declare an input; `literal` gives its type",
+const COMMANDS: [&str; 10] = [
+    "(input name type)                  declare an input stream, or a cell with a literal for `type`",
     "(tick name ms)                     an `Int` input a timer counts up, one step every `ms`",
-    "(set name literal)                 send a value to an input",
+    "(send name literal)                send an event to an input stream",
+    "(set name literal)                 give an input cell a value",
     "(def name expr)                    bind `name` to an expression, or rebind it",
     "(defgraph name [param ...] expr)   name a piece of graph, built afresh at each call",
-    "(watch name)                       print a binding's value now and at every step",
+    "(watch name)                       print a cell's value now and at every step, or a stream's events",
     "(unwatch name)                     stop printing a binding's value",
     "(graph)                            list every defgraph and binding",
     "(help topic)                       this help",
@@ -156,8 +157,8 @@ fn every_command_and_function_has_help_that_starts_with_its_usage() {
         .chain(fns.iter().filter(|line| line.starts_with('(')))
         .map(|line| line.split("   ").next().unwrap().to_string())
         .collect::<Vec<_>>();
-    // Nine commands, two forms, and fourteen names in the registry.
-    assert_eq!(usages.len(), 9 + 2 + 14);
+    // Ten commands, two forms, and fourteen names in the registry.
+    assert_eq!(usages.len(), 10 + 2 + 14);
     for usage in usages {
         let name = usage[1..].split([' ', ')']).next().unwrap();
         let detail = repl.run(&format!("(help {name})"));

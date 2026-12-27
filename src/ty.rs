@@ -1,9 +1,11 @@
 //! The REPL's types: [`Type`], the tag the checks reason with, and
-//! [`Value`], what the graph carries.
+//! [`Value`], what the graph carries. A graph expression's type is a
+//! [`NodeType`], a cell or a stream of a `Type`, and what it builds is a
+//! [`Node`].
 //!
-//! Every cell in the graph is a [`Node`], a cell of `Value`, so the graph is
-//! erased and the checks are what keep it typed. Every `match` on `Type` or
-//! `Value` is a place a new type has to be added.
+//! Every node carries `Value`s, so the graph is erased and the checks are
+//! what keep it typed. Every `match` on `Type` or `Value` is a place a new
+//! type has to be added.
 //!
 //! So a match here names every arm, and the lint below holds this module to
 //! it: a new type is then a compile error at every match that needs it.
@@ -12,9 +14,9 @@
 
 use core::fmt;
 
-use portia::{Cell, Trace};
+use portia::{Cell, Shared, Trace};
 
-/// The static description of a binding.
+/// The type of a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Trace)]
 pub enum Type {
     /// An `i64`.
@@ -35,12 +37,79 @@ impl fmt::Display for Type {
     }
 }
 
-/// A binding's storage: a cell of values, whose [`Type`] the REPL records
-/// beside it.
-pub type Node = Cell<Value>;
+impl Type {
+    /// The type called `name`, as `input` writes it. A new type goes in this
+    /// list too, and it's the one place here the compiler won't ask for it.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Type> {
+        [Type::Int, Type::Bool, Type::Str]
+            .into_iter()
+            .find(|ty| ty.to_string() == name)
+    }
+}
 
-/// A value: what a literal in a command writes, and what every cell in the
-/// graph carries.
+/// The static description of a binding: whether it's a cell or a stream,
+/// and the type of what it carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Trace)]
+pub enum NodeType {
+    /// A cell, which always has a value.
+    Cell(Type),
+    /// A stream, which has a value only when it fires.
+    Stream(Type),
+}
+
+/// A cell as its value's type, `Int`, and a stream as `Stream Int`.
+impl fmt::Display for NodeType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NodeType::Cell(ty) => write!(f, "{ty}"),
+            NodeType::Stream(ty) => write!(f, "Stream {ty}"),
+        }
+    }
+}
+
+/// A binding's storage, whose [`NodeType`] the REPL records beside it. A
+/// stream is shared, since any number of definitions and a watch can read
+/// it.
+#[derive(Clone, Copy, Debug, Trace)]
+pub enum Node {
+    /// A cell of values.
+    Cell(Cell<Value>),
+    /// A stream of values.
+    Stream(Shared<Value>),
+}
+
+impl Node {
+    /// The cell. The checks decided which a definition builds, so a stream
+    /// here is a bug in them; it panics in graph code, which poisons the
+    /// runtime.
+    #[must_use]
+    pub fn cell(self) -> Cell<Value> {
+        match self {
+            Node::Cell(cell) => cell,
+            Node::Stream(_) => misplaced("stream", "cell"),
+        }
+    }
+
+    /// The stream, as [`cell`](Node::cell).
+    pub fn stream(self) -> Shared<Value> {
+        match self {
+            Node::Stream(stream) => stream,
+            Node::Cell(_) => misplaced("cell", "stream"),
+        }
+    }
+}
+
+#[expect(
+    clippy::unreachable,
+    reason = "the checks compared each definition's NodeType with what its place takes before its command reached the graph"
+)]
+fn misplaced(got: &str, wanted: &str) -> ! {
+    unreachable!("portia-repl: the checks passed a {got} where a {wanted} belongs")
+}
+
+/// A value: what a literal in a command writes, and what every cell and
+/// stream in the graph carries.
 #[derive(Clone, Debug, PartialEq, Eq, Trace)]
 pub enum Value {
     /// An integer, such as `-3`.

@@ -115,7 +115,10 @@ fn each_check_rejects_before_the_graph_is_touched() {
             ),
             ("(def true p)", &["error: true cannot be a name"]),
             ("(input a 2)", &["error: a is already bound"]),
-            ("(input z nope)", &["error: nope is not a literal"]),
+            (
+                "(input z nope)",
+                &["error: nope is not a type or a literal"],
+            ),
         ],
     );
     assert_eq!(repl.live_nodes(), nodes);
