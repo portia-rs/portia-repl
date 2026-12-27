@@ -43,7 +43,7 @@ fn fizz_buzz_and_splash_are_one_defgraph_called_three_times() {
             ("(send in 3)", &["out = Fizz"]),
             ("(send in 10)", &["out = Buzz"]),
             // A binding built by a call follows its arguments' bindings.
-            ("(def x t)", &["out = FizzBuzz"]),
+            ("(def x (hold t 0))", &["out = FizzBuzz"]),
             (TICK, &["out = 1"]),
             (TICK, &["out = 2"]),
             (TICK, &["out = Fizz"]),

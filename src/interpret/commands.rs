@@ -50,13 +50,14 @@ const COMMANDS: &[Spec] = &[
     Spec {
         name: "tick",
         usage: "(tick name ms)",
-        summary: "an `Int` cell a timer counts up, one step every `ms`",
+        summary: "an `Int` stream a timer counts on, once every `ms`",
         detail: &[
-            "Declares an `Int` cell named `name` that starts at 0, and that a",
-            "timer sets to 1, 2, 3, ..., one every `ms` milliseconds, each step a",
-            "transaction of its own. Only its timer sets it.",
+            "Declares an `Int` stream named `name`, which a timer sends 1, 2, 3,",
+            "..., one every `ms` milliseconds, each a transaction of its own. Only",
+            "its timer sends to it. Hold it for a cell of the count.",
             "",
             "    (tick t 1000)",
+            "    (def n (hold t 0))",
         ],
         arity: (2, 2),
         run: |env, args| tick(env, &args[0], &args[1]),

@@ -23,7 +23,7 @@
 //! | `(watch y)` | Print `y = value` now and at every step of a cell, or at every event of a stream. |
 //! | `(unwatch y)` | Stop printing `y`. |
 //! | `(graph)` | Print every binding with its type and definition. |
-//! | `(tick t 1000)` | An `Int` cell a timer thread sets to 1, 2, 3, ..., one every 1000 ms. |
+//! | `(tick t 1000)` | An `Int` stream a timer thread sends 1, 2, 3, ... to, one every 1000 ms. |
 //! | `(help)` | List the help topics: `(help commands)`, `(help fns)`, `(help all)` and `(help name)`. |
 
 mod check;

@@ -12,7 +12,8 @@ use portia_repl::Repl;
 fn splash_transcript(lines: &[&str], seed: Option<u64>) -> Vec<Vec<String>> {
     let (mut repl, ticks) = with_manual_clock();
     repl.set_shuffle_seed(seed);
-    repl.run("(tick t 1000)");
+    repl.run("(tick t-in 1000)");
+    repl.run("(def t (hold t-in 0))");
     for line in lines {
         assert_eq!(repl.run(line), Vec::<String>::new(), "`{line}` printed");
     }
@@ -205,7 +206,8 @@ fn graph_prints_a_nested_definition_back() {
     transcript(
         &mut repl,
         &[
-            ("(tick t 1000)", &[]),
+            ("(tick t-in 1000)", &[]),
+            ("(def t (hold t-in 0))", &[]),
             (
                 "(def splash (lift (fn [t] (if (eq (mod t 7) 0) \"Splash\" \"\")) t))",
                 &[],
@@ -220,7 +222,8 @@ fn graph_prints_a_nested_definition_back() {
     assert_eq!(
         listing(&mut repl),
         [
-            "t : Cell Int = (tick 1000)",
+            "t-in : Stream Int = (tick 1000)",
+            "t : Cell Int = (hold t-in 0)",
             "splash : Cell Str = (lift (fn [t] (if (eq (mod t 7) 0) \"Splash\" \"\")) t)",
             "n : Cell Int = (lift (fn [t] (add (mul t 2) 1)) t)",
             "times-two-plus-1 : Cell Int = (lift (fn [t] (add (mul t 2) 1)) t)",

@@ -12,7 +12,7 @@
 (send in 10)
 (send in 30)
 ; Hand it to the timer.
-(def x t)
+(def x (hold t 0))
 ; Splash on multiples of 7: one more call, and words redefined.
 (def splash (word-for-mod-n x 7 "Splash"))
 (def words (lift (fn [fizz buzz splash] (cat (cat fizz buzz) splash)) fizz buzz splash))

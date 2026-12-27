@@ -25,7 +25,7 @@ fn a_redefinition_under_a_real_timer_neither_restarts_nor_skips_it() {
         .expect("the binary runs");
     let mut stdin = child.stdin.take().unwrap();
     stdin
-        .write_all(b"(tick t 20)\n(watch t)\n(def out t)\n(watch out)\n")
+        .write_all(b"(tick t-in 20)\n(def t (hold t-in 0))\n(watch t)\n(def out t)\n(watch out)\n")
         .unwrap();
     thread::sleep(Duration::from_millis(300));
     stdin

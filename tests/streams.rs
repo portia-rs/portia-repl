@@ -147,7 +147,10 @@ fn each_refusal_to_cross_between_cells_and_streams_touches_nothing() {
             // Only an input can be sent to.
             ("(send x 1)", &["error: x is not an input"]),
             ("(send t 1)", &["error: t is not an input"]),
-            ("(send c 1)", &["error: c is a tick, which its timer sets"]),
+            (
+                "(send c 1)",
+                &["error: c is a tick, and only its timer sends to it"],
+            ),
             ("(send q 1)", &["error: no binding named q"]),
             (
                 "(send s true)",

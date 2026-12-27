@@ -11,7 +11,7 @@ const WORD_FOR_MOD_N: &str = "(defgraph word-for-mod-n [x n word] (lift (fn [x n
 
 const COMMANDS: [&str; 9] = [
     "(input name type)                  declare an input stream",
-    "(tick name ms)                     an `Int` cell a timer counts up, one step every `ms`",
+    "(tick name ms)                     an `Int` stream a timer counts on, once every `ms`",
     "(send name literal)                send an event to an input stream",
     "(def name expr)                    bind `name` to an expression, or rebind it",
     "(defgraph name [param ...] expr)   name a piece of graph, built afresh at each call",

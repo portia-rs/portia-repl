@@ -1,5 +1,5 @@
-//! The timers behind `tick`. To the graph a tick is an ordinary cell; what
-//! makes it tick is I/O code on a thread of its own, which sends the count
+//! The timers behind `tick`. To the graph a tick is a stream like any other;
+//! what makes it tick is I/O code on a thread of its own, which sends the count
 //! through a [`RemoteIo`] for the driver's next pump.
 
 use std::thread;

@@ -161,7 +161,7 @@ pub enum Command {
         ty: Type,
         shown: String,
     },
-    /// An `Int` cell starting at 0, whose timer the REPL starts.
+    /// An `Int` stream, whose timer the REPL starts.
     Tick {
         name: String,
         shown: String,
@@ -320,9 +320,9 @@ fn make(
             period,
         } => {
             // The clock counts in `i64`, and the graph carries values.
-            let (cell, input) = b.input_cell(0i64);
-            let node = Node::Cell(cell.map_cell(b, |&n| Value::Int(n)));
-            let ty = NodeType::Cell(Type::Int);
+            let (counts, input) = b.input::<i64>();
+            let node = Node::Stream(counts.map(Value::Int).share(b));
+            let ty = NodeType::Stream(Type::Int);
             let change = binding(name, ty, node, Kind::Tick(input), shown, Vec::new());
             let timer = Effect::StartTimer {
                 period: *period,

@@ -61,8 +61,8 @@ fn input(env: &Env, name: &Form, ty: &Form) -> Checked<Step> {
     Ok(Step::Send(Command::Input { name, ty, shown }))
 }
 
-/// `(tick t 1000)`: an `Int` cell that a timer sets to 1, 2, 3, ...,
-/// one every 1000 ms, starting at 0.
+/// `(tick t 1000)`: an `Int` stream that a timer sends 1, 2, 3, ... to,
+/// one every 1000 ms.
 fn tick(env: &Env, name: &Form, period: &Form) -> Checked<Step> {
     let name = fresh(env, name)?.to_string();
     let period = match period {
@@ -158,7 +158,7 @@ fn send(env: &Env, name: &Form, literal: &Form) -> Checked<Step> {
     let name = &binding.name;
     let key = match binding.kind {
         Kind::Input(key) => key,
-        Kind::Tick(_) => return Err(format!("{name} is a tick, which its timer sets")),
+        Kind::Tick(_) => return Err(format!("{name} is a tick, and only its timer sends to it")),
         Kind::Defined(_) => return Err(format!("{name} is not an input")),
     };
     let ty = binding.ty;
