@@ -256,6 +256,11 @@ const FORMS: &[Syntax] = &[
             "    (def n (hold clicks 0))",
             "    (def n (hold taps (sample n)))    ; keep it",
             "    (def n (hold taps (default n)))   ; reset it to where it started",
+            "",
+            "A hold can read itself through a `snapshot` or a `filter`, which see",
+            "its value from before the event. That's how to accumulate:",
+            "",
+            "    (def sum (hold (snapshot (fn [e sum] (add e sum)) clicks sum) 0))",
         ],
     },
     Syntax {

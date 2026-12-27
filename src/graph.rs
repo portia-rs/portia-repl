@@ -55,7 +55,9 @@ pub enum Def {
     /// A `defgraph` called with arguments: each is built once, and the
     /// body's [`Param`](Def::Param)s share it.
     Call(Vec<Def>, Box<Def>),
-    /// An argument of the innermost call, by position.
+    /// An argument of the innermost call, by position. Outside a call, the
+    /// one parameter is the binding being defined, which only a new hold can
+    /// name.
     Param(usize),
     /// An existing binding.
     Binding(Node),
@@ -451,9 +453,19 @@ fn make(
             shown,
             uses,
         } => {
-            let first = def.build(b);
             let (key, redefinitions) = router.select_fresh(b);
-            let node = bind(b, first, redefinitions);
+            let node = if let Def::Hold(..) = def {
+                // A new hold may read itself, before there's a node to name.
+                // If it does, it keeps the loop's node until it's redefined.
+                let (itself, itself_loop) = b.cell_loop::<Value>();
+                let first = def.build_with(b, &[Node::Cell(itself)]);
+                let node = bind(b, first, redefinitions);
+                itself_loop.close(b, node.cell());
+                node
+            } else {
+                let first = def.build(b);
+                bind(b, first, redefinitions)
+            };
             let initial = def.slot(b);
             Change::Bind(Binding {
                 initial,

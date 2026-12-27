@@ -19,6 +19,7 @@
 //! | `(def t (filter (fn [e] (gt e 0)) s))` | Bind `t` to the events of `s` its function keeps. It can read cells, as a snapshot does. |
 //! | `(def u (merge (fn [a b] (add a b)) s t))` | Bind `u` to the events of both, with its function where both fire. |
 //! | `(def c (hold s 0))` | Bind `c` to a cell of the latest event of `s`, starting at `0`. |
+//! | `(def n (hold (snapshot (fn [e n] (add e n)) s n) 0))` | Bind `n` to the sum of the events of `s`: a hold can read itself, through a snapshot or a filter. |
 //! | `(def c (hold t (sample c)))` | Redefine a hold and keep its value; `(default c)` resets it to where it started. |
 //! | `(def y x)` | Bind `y` to an existing binding, or to a literal. |
 //! | `(def y (lift (fn [a] (mul a a)) x))` | Redefine `y`, of the same type and with no cycle; everything downstream follows. |

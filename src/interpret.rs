@@ -87,8 +87,8 @@ fn def(env: &Env, name: &Form, definition: &Form) -> Checked<Step> {
     };
     let Some(binding) = bound else {
         let name = fresh(env, name)?.to_string();
-        let (ty, def) = check::definition(env, definition)?;
-        let uses = uses(definition);
+        let (ty, def) = check::definition(env, definition, Some(&name))?;
+        let uses = uses(env, definition);
         return Ok(Step::Send(Command::Define {
             name,
             ty,
@@ -103,8 +103,8 @@ fn def(env: &Env, name: &Form, definition: &Form) -> Checked<Step> {
         ));
     };
     let (name, ty) = (binding.name.clone(), binding.ty);
-    let (new_ty, def) = check::definition(env, definition)?;
-    let uses = uses(definition);
+    let (new_ty, def) = check::definition(env, definition, None)?;
+    let uses = uses(env, definition);
     // 3: no cycle, through the definitions the bindings have now.
     if let Some(cycle) = cycle(env, &name, &uses) {
         return Err(format!(

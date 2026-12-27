@@ -25,10 +25,13 @@ pub(crate) type Checked<T> = Result<T, String>;
 const MOST_CELLS: usize = 5;
 
 /// What a symbol in an expression names: a binding, at the top, or a
-/// parameter, in a `defgraph`'s body, whose argument has the type given.
+/// parameter, in a `defgraph`'s body, whose argument has the type given. In
+/// a hold that's a new binding's definition, the binding's own name is one
+/// too, of the type given: it stands for a cell that isn't built yet.
 #[derive(Clone, Copy)]
 pub(crate) enum Scope<'a> {
     Top,
+    Defining(&'a str, NodeType),
     Body(&'a [String], &'a [NodeType]),
 }
 
@@ -63,8 +66,11 @@ pub(crate) fn shape(env: &Env, graph: &str, params: &[String], body: &Form) -> C
 }
 
 /// Checks what a `def` binds: a hold, which can only be the whole
-/// definition, or what [`check`] takes.
-pub(crate) fn definition(env: &Env, form: &Form) -> Checked<(NodeType, Def)> {
+/// definition, or what [`check`] takes. `new` is the name, if it isn't bound
+/// yet. A hold can read itself, through a snapshot or a filter, and its
+/// initial value gives the type to check that by. Nothing else in it can
+/// name a cell, so a new hold can't be a cycle.
+pub(crate) fn definition(env: &Env, form: &Form, new: Option<&str>) -> Checked<(NodeType, Def)> {
     let Form::List(forms) = form else {
         return check(env, form, Scope::Top);
     };
@@ -75,11 +81,14 @@ pub(crate) fn definition(env: &Env, form: &Form) -> Checked<(NodeType, Def)> {
     let [stream, initial] = args else {
         return Err("hold takes a stream and an initial value".to_string());
     };
-    let (ty, def) = check(env, stream, Scope::Top)?;
+    let (starts, start) = starts_at(env, initial)?;
+    let scope = new.map_or(Scope::Top, |name| {
+        Scope::Defining(name, NodeType::Cell(starts))
+    });
+    let (ty, def) = check(env, stream, scope)?;
     let NodeType::Stream(value) = ty else {
         return Err(format!("{stream} is a cell, and a hold takes a stream"));
     };
-    let (starts, start) = starts_at(env, initial)?;
     if starts != value {
         return Err(format!("{stream} is {ty}, and {initial} is {starts}"));
     }
@@ -155,7 +164,9 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Node
         }
         Form::Symbol(name) => {
             return match scope {
-                Scope::Top => {
+                // The one parameter of a definition that's outside any call.
+                Scope::Defining(itself, ty) if itself == name => Ok((ty, Def::Param(0))),
+                Scope::Top | Scope::Defining(..) => {
                     let binding = lookup(env, definition)?;
                     Ok((binding.ty, Def::Binding(binding.node)))
                 }
@@ -695,23 +706,52 @@ pub(crate) fn literal_of(form: &Form) -> Checked<Value> {
     }
 }
 
-/// The bindings a checked definition depends on, at any depth, for the
-/// cycle check: every one it names, except in a `sample` or a `default`.
-pub(crate) fn uses(definition: &Form) -> Vec<String> {
+/// The names a checked definition depends on, at any depth, for the cycle
+/// check. A name it only reads isn't one of them, since a read has the
+/// value from before the instant, or from when the definition was built: a
+/// snapshot's or a filter's cells, a `sample` and a `default`. So a loop
+/// through a read is no cycle.
+pub(crate) fn uses(env: &Env, definition: &Form) -> Vec<String> {
     let mut names = Vec::new();
-    named(definition, &mut names);
+    named(env, definition, &mut names);
     names
 }
 
-fn named(form: &Form, names: &mut Vec<String>) {
-    match form {
-        Form::Symbol(name) => names.push(name.clone()),
-        // A fn's body names only its parameters.
-        Form::List(forms) if matches!(forms.first(), Some(Form::Symbol(head)) if head == "fn") => {}
-        // A sample or a default reads its binding once, when it's built.
-        Form::List(forms) if matches!(forms.first(), Some(Form::Symbol(head)) if reads(head)) => {}
-        // The head of a checked list is a function's name, not a binding's.
-        Form::List(forms) => forms.iter().skip(1).for_each(|form| named(form, names)),
-        Form::Literal(_) | Form::Vector(_) => {}
+fn named(env: &Env, form: &Form, names: &mut Vec<String>) {
+    let forms = match form {
+        Form::Symbol(name) => return names.push(name.clone()),
+        Form::Literal(_) | Form::Vector(_) => return,
+        Form::List(forms) => forms,
+    };
+    // The head of a checked list is a function's name, not a binding's.
+    let Some((Form::Symbol(function), args)) = forms.split_first() else {
+        return;
+    };
+    if reads(function) {
+        return;
+    }
+    if let Some(combinator) = Combinator::named(function) {
+        // The first argument is the fn, whose body names only its
+        // parameters, and what follows any streams is cells it reads.
+        let depends = match combinator.streams() {
+            0 => args.len(),
+            streams => streams,
+        };
+        for arg in args.iter().skip(1).take(depends) {
+            named(env, arg, names);
+        }
+    } else if let Some(graph) = env.graphdef(function) {
+        // A call depends on the arguments its body depends on.
+        let params = uses(env, &graph.body);
+        for (param, arg) in graph.params.iter().zip(args) {
+            if params.contains(param) {
+                named(env, arg, names);
+            }
+        }
+    } else {
+        // A hold: its stream, and its initial value.
+        for arg in args {
+            named(env, arg, names);
+        }
     }
 }
