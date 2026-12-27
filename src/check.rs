@@ -3,10 +3,11 @@
 //! of the [`Env`] it checks against, and of nothing else.
 //!
 //! There are two languages. A graph expression, which `def` binds, is a
-//! cell or a stream: a literal, a binding, a `lift`, a `hold`, or a
-//! defgraph call. A value expression, a `fn`'s body, computes a value
-//! inside a lift: a literal, a parameter, or a registry function's call.
-//! Neither reaches into the other, except through a lift's function slot.
+//! cell or a stream: a literal, a binding, a combinator (`lift`, `map` or
+//! `snapshot`), a `hold`, or a defgraph call. A value expression, a `fn`'s
+//! body, computes a value inside a node: a literal, a parameter, or a
+//! registry function's call. Neither reaches into the other, except through
+//! a combinator's function slot.
 
 use std::collections::HashSet;
 
@@ -19,8 +20,8 @@ use crate::ty::{Node, NodeType, Type, Value};
 
 pub(crate) type Checked<T> = Result<T, String>;
 
-/// The most cells one lift reads: Portia's tuple `lift` takes six cells,
-/// and one of them is the function's.
+/// The most cells one combinator reads. It's `lift`'s limit: Portia's tuple
+/// `lift` takes six cells, and one of them is the function's.
 const MOST_CELLS: usize = 5;
 
 /// What a symbol in an expression names: a binding, at the top, or a
@@ -33,7 +34,7 @@ pub(crate) enum Scope<'a> {
 
 /// Checks what can be checked of a `defgraph`'s body without its
 /// arguments' types: that it names only parameters, defgraphs with the
-/// count of arguments each takes, and lifts whose fns pass
+/// count of arguments each takes, and combinators whose fns pass
 /// [`value_shape`].
 pub(crate) fn shape(env: &Env, graph: &str, params: &[String], body: &Form) -> Checked<()> {
     match body {
@@ -45,19 +46,18 @@ pub(crate) fn shape(env: &Env, graph: &str, params: &[String], body: &Form) -> C
         Form::Vector(_) => Err(format!("{body} is not an expression")),
         Form::List(forms) => {
             let (function, args) = head(body, forms)?;
-            let cells = if function == "hold" {
+            let args = if function == "hold" {
                 return Err(HOLD_BINDS.to_string());
             } else if reads(function) {
                 return Err(only_initial(function));
-            } else if function == "lift" {
-                lift(env, args, Some((graph, params)))?.cells
+            } else if let Some(combinator) = Combinator::named(function) {
+                applied(env, combinator, args, Some((graph, params)))?.args
             } else {
                 graphdef(env, function, args.len())?;
                 args
             };
-            cells
-                .iter()
-                .try_for_each(|cell| shape(env, graph, params, cell))
+            args.iter()
+                .try_for_each(|arg| shape(env, graph, params, arg))
         }
     }
 }
@@ -142,11 +142,11 @@ const HOLD_BINDS: &str =
     "a hold keeps state, so it has to be a binding of its own: def it, and use its name here";
 
 /// Checks an expression against the namespace and the registry, before
-/// anything touches the graph: a literal, a name, a lift, or a defgraph's
-/// call. A lift's cells check, and its fn's body checks over their types,
-/// for one of the signatures of each function it calls. A defgraph's body
-/// checks with the arguments' types for its parameters. Returns the
-/// result's type and the definition.
+/// anything touches the graph: a literal, a name, a combinator, or a
+/// defgraph's call. A combinator's arguments check, and its fn's body checks
+/// over the types of their values, for one of the signatures of each
+/// function it calls. A defgraph's body checks with the arguments' types for
+/// its parameters. Returns the result's type and the definition.
 pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(NodeType, Def)> {
     let forms = match definition {
         Form::Vector(_) => return Err(format!("{definition} is not an expression")),
@@ -168,13 +168,20 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Node
         Form::List(forms) => forms,
     };
     let (function, args) = head(definition, forms)?;
-    if function == "lift" {
-        // A defgraph's body passed `shape`, so its lifts can't fail here.
-        let lift = lift(env, args, None)?;
-        let (types, cells) = check_all(env, lift.cells, scope)?;
-        let types = values_of(lift.cells, &types)?;
-        let (ty, body) = value(lift.body, &lift.params, &types)?;
-        return Ok((NodeType::Cell(ty), Def::Lift(Func::new(body), cells)));
+    if let Some(combinator) = Combinator::named(function) {
+        // A defgraph's body passed `shape`, so its fns can't fail here.
+        let Applied { params, body, args } = applied(env, combinator, args, None)?;
+        let (types, mut defs) = check_all(env, args, scope)?;
+        let types = values_of(combinator, args, &types)?;
+        let (ty, body) = value(body, &params, &types)?;
+        let func = Func::new(body);
+        return Ok(if combinator == Combinator::Lift {
+            (NodeType::Cell(ty), Def::Lift(func, defs))
+        } else {
+            let cells = defs.split_off(1);
+            let stream = Box::new(defs.remove(0));
+            (NodeType::Stream(ty), Def::Snapshot(func, stream, cells))
+        });
     }
     if function == "hold" {
         return Err(HOLD_BINDS.to_string());
@@ -189,16 +196,28 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Node
     Ok((ty, Def::Call(checked, Box::new(body))))
 }
 
-/// The types of the values of a lift's `cells`, whose types are `types`,
-/// if each is a cell.
-fn values_of(cells: &[Form], types: &[NodeType]) -> Checked<Vec<Type>> {
-    cells
-        .iter()
+/// The types of the values `combinator` passes its fn from `args`, whose
+/// types are `types`, if each is what it takes there: a stream first, for a
+/// map or a snapshot, and cells for the rest.
+fn values_of(combinator: Combinator, args: &[Form], types: &[NodeType]) -> Checked<Vec<Type>> {
+    let name = combinator.name();
+    args.iter()
         .zip(types)
-        .map(|(form, ty)| match ty {
-            NodeType::Cell(ty) => Ok(*ty),
-            NodeType::Stream(_) => Err(format!("{form} is a stream, and a lift takes only cells")),
-        })
+        .enumerate()
+        .map(
+            |(i, (form, ty))| match (ty, i == 0 && combinator != Combinator::Lift) {
+                (NodeType::Stream(ty), true) | (NodeType::Cell(ty), false) => Ok(*ty),
+                (NodeType::Cell(_), true) => {
+                    Err(format!("{form} is a cell, and a {name} takes a stream"))
+                }
+                (NodeType::Stream(_), false) if combinator == Combinator::Lift => {
+                    Err(format!("{form} is a stream, and a lift takes only cells"))
+                }
+                (NodeType::Stream(_), false) => Err(format!(
+                    "{form} is a stream, and a {name} takes only cells after its stream"
+                )),
+            },
+        )
         .collect()
 }
 
@@ -228,7 +247,7 @@ fn graphdef<'e>(env: &'e Env, function: &str, count: usize) -> Checked<&'e Graph
     }
     if registry::named(function).next().is_some() {
         return Err(format!(
-            "{function} is a function of values, and only a lift's fn can call it"
+            "{function} is a function of values, and only a fn can call it"
         ));
     }
     let graph = env
@@ -241,38 +260,101 @@ fn graphdef<'e>(env: &'e Env, function: &str, count: usize) -> Checked<&'e Graph
     Ok(graph)
 }
 
-const FN_SLOT: &str = "a fn can only be a lift's function";
+const FN_SLOT: &str = "a fn can only be the function of a lift, a map or a snapshot";
 
 /// The name and parameters of the defgraph whose body is being checked, or
 /// `None` outside one.
 type Graph<'a> = Option<(&'a str, &'a [String])>;
 
-/// A lift, read: its fn's parameters and body, and the cells it's over.
-struct Lift<'f> {
-    params: Vec<String>,
-    body: &'f Form,
-    cells: &'f [Form],
+/// A form that applies a fn, in its first slot, to graph expressions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Combinator {
+    /// A fn of cells' values: a cell.
+    Lift,
+    /// A fn of a stream's events: a stream.
+    Map,
+    /// A fn of a stream's events and cells' values: a stream.
+    Snapshot,
 }
 
-/// Reads `(lift (fn [param ...] body) cell ...)` from its arguments, and
-/// checks what can be checked without the cells' types: one to
-/// [`MOST_CELLS`] of them, a parameter for each, and a body that passes
-/// [`value_shape`]. `graph` is the defgraph whose body the lift is in, if
-/// it's in one.
-fn lift<'f>(env: &Env, args: &'f [Form], graph: Graph) -> Checked<Lift<'f>> {
-    let Some((function, cells)) = args.split_first() else {
-        return Err("lift takes a fn and at least one cell".to_string());
-    };
-    if cells.is_empty() {
-        return Err("lift takes a fn and at least one cell".to_string());
+impl Combinator {
+    fn named(name: &str) -> Option<Combinator> {
+        match name {
+            "lift" => Some(Combinator::Lift),
+            "map" => Some(Combinator::Map),
+            "snapshot" => Some(Combinator::Snapshot),
+            _ => None,
+        }
     }
-    if cells.len() > MOST_CELLS {
+
+    fn name(self) -> &'static str {
+        match self {
+            Combinator::Lift => "lift",
+            Combinator::Map => "map",
+            Combinator::Snapshot => "snapshot",
+        }
+    }
+
+    /// What it takes, for a refusal of too few arguments or too many.
+    fn takes(self) -> &'static str {
+        match self {
+            Combinator::Lift => "lift takes a fn and at least one cell",
+            Combinator::Map => "map takes a fn and a stream",
+            Combinator::Snapshot => "snapshot takes a fn, a stream and at least one cell",
+        }
+    }
+
+    /// What it passes its fn, given `args` besides the fn.
+    fn passes(self, args: usize) -> String {
+        match self {
+            Combinator::Lift => counted(args, "cell"),
+            Combinator::Map => "1 event".to_string(),
+            Combinator::Snapshot => format!("1 event and {}", counted(args - 1, "cell")),
+        }
+    }
+}
+
+/// A count of things, as `1 cell` or `2 cells`.
+fn counted(n: usize, thing: &str) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    format!("{n} {thing}{s}")
+}
+
+/// A combinator's arguments, read: its fn's parameters and body, and the
+/// graph expressions the fn is applied to.
+struct Applied<'f> {
+    params: Vec<String>,
+    body: &'f Form,
+    args: &'f [Form],
+}
+
+/// Reads `((fn [param ...] body) arg ...)`, the arguments of `combinator`,
+/// and checks what can be checked without their types: that it takes that
+/// many, with at most [`MOST_CELLS`] cells, that there's a parameter for
+/// each, and that the body passes [`value_shape`]. `graph` is the defgraph
+/// whose body this is in, if it's in one.
+fn applied<'f>(
+    env: &Env,
+    combinator: Combinator,
+    args: &'f [Form],
+    graph: Graph,
+) -> Checked<Applied<'f>> {
+    let name = combinator.name();
+    let takes = || combinator.takes().to_string();
+    let (function, args) = args.split_first().ok_or_else(takes)?;
+    let cells = match combinator {
+        Combinator::Lift if !args.is_empty() => args.len(),
+        Combinator::Map if args.len() == 1 => 0,
+        Combinator::Snapshot if args.len() > 1 => args.len() - 1,
+        _ => return Err(takes()),
+    };
+    if cells > MOST_CELLS {
         return Err(format!(
-            "lift takes at most {MOST_CELLS} cells, not {}",
-            cells.len()
+            "{name} takes at most {MOST_CELLS} cells, not {cells}"
         ));
     }
-    let not_a_fn = || format!("{function} is not a fn: a lift's function is (fn [param ...] expr)");
+    let not_a_fn =
+        || format!("{function} is not a fn: a {name}'s function is (fn [param ...] expr)");
     let Form::List(forms) = function else {
         return Err(not_a_fn());
     };
@@ -283,19 +365,45 @@ fn lift<'f>(env: &Env, args: &'f [Form], graph: Graph) -> Checked<Lift<'f>> {
         return Err(not_a_fn());
     }
     let params = params_of(params)?;
-    if params.len() != cells.len() {
+    if params.len() != args.len() {
         return Err(format!(
-            "the fn takes {} parameters, and the lift passes it {} cells",
-            params.len(),
-            cells.len()
+            "the fn takes {}, and the {name} passes it {}",
+            counted(params.len(), "parameter"),
+            combinator.passes(args.len())
         ));
     }
-    value_shape(env, body, &params, graph)?;
-    Ok(Lift {
-        params,
-        body,
-        cells,
-    })
+    value_shape(env, body, &params, Slot { combinator, graph })?;
+    Ok(Applied { params, body, args })
+}
+
+/// Where a fn is: the combinator whose function it is, and the defgraph
+/// that's in, which decide what the refusal of a cell in its body says.
+#[derive(Clone, Copy)]
+struct Slot<'a> {
+    combinator: Combinator,
+    graph: Graph<'a>,
+}
+
+impl Slot<'_> {
+    /// Why the fn's body can't name the cell `name`, and what to do.
+    fn refuses(self, name: &str) -> String {
+        // A map takes no cells, and a snapshot is a map that does.
+        let to = match self.combinator {
+            Combinator::Lift => "the lift",
+            Combinator::Map => "a snapshot",
+            Combinator::Snapshot => "the snapshot",
+        };
+        match self.graph {
+            // A defgraph's body can't name a binding either.
+            Some((graph, cells)) if !cells.iter().any(|cell| cell == name) => format!(
+                "{name} is a cell, and a fn sees only its parameters: \
+                 give {graph} a parameter for it, and pass that to {to}"
+            ),
+            _ => {
+                format!("{name} is a cell, and a fn sees only its parameters: pass {name} to {to}")
+            }
+        }
+    }
 }
 
 /// A vector of parameters' names, each one a name, and none twice.
@@ -319,34 +427,24 @@ pub(crate) fn params_of(params: &Form) -> Checked<Vec<String>> {
 
 /// Checks what can be checked of a fn's body without its parameters'
 /// types: that it names only its parameters, and registry functions with
-/// the count of arguments each takes. A binding is a cell, and a lift or a
-/// defgraph builds cells, so none of them can be in it. `graph` decides
-/// what the refusal of a cell says to do: a defgraph's body can't name a
-/// binding either, so there it has to come in as an argument.
-fn value_shape(env: &Env, body: &Form, params: &[String], graph: Graph) -> Checked<()> {
+/// the count of arguments each takes. A binding is a cell or a stream, and
+/// a graph form or a defgraph builds them, so none of them can be in it.
+fn value_shape(env: &Env, body: &Form, params: &[String], slot: Slot) -> Checked<()> {
     match body {
         Form::Literal(_) => Ok(()),
         Form::Symbol(name) if params.contains(name) => Ok(()),
         Form::Symbol(name) if env.binding(name).is_some_and(streams) => Err(format!(
             "{name} is a stream, and a fn sees only its parameters"
         )),
-        Form::Symbol(name) if env.binding(name).is_some() => Err(match graph {
-            Some((graph, cells)) if !cells.contains(name) => format!(
-                "{name} is a cell, and a fn sees only its parameters: \
-                 give {graph} a parameter for it, and pass that to the lift"
-            ),
-            _ => format!(
-                "{name} is a cell, and a fn sees only its parameters: pass {name} to the lift"
-            ),
-        }),
+        Form::Symbol(name) if env.binding(name).is_some() => Err(slot.refuses(name)),
         Form::Symbol(name) => Err(format!("the fn has no parameter named {name}")),
         Form::Vector(_) => Err(format!("{body} is not an expression")),
         Form::List(forms) => {
             let (function, args) = head(body, forms)?;
             let builds = |what: &str| {
-                format!("{what}, which builds cells, and a fn's body only computes a value")
+                format!("{what}, which builds nodes, and a fn's body only computes a value")
             };
-            if function == "lift" || function == "hold" {
+            if function == "hold" || Combinator::named(function).is_some() {
                 return Err(builds(&format!("{function} is a graph form")));
             }
             if function == "fn" {
@@ -371,7 +469,7 @@ fn value_shape(env: &Env, body: &Form, params: &[String], graph: Graph) -> Check
                 ));
             }
             args.iter()
-                .try_for_each(|arg| value_shape(env, arg, params, graph))
+                .try_for_each(|arg| value_shape(env, arg, params, slot))
         }
     }
 }

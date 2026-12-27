@@ -47,7 +47,7 @@ map:
 5. Effects come out on one stream, and `Repl::perform` (`repl.rs`) does them:
    it prints, starts timers (`clock.rs`), and adds and removes watch listeners.
 
-The functions a lift's `fn` can call are in `registry.rs`, and `func.rs`
+The functions a `fn` can call are in `registry.rs`, and `func.rs`
 evaluates a `fn`'s body. The types are in `ty.rs`: the parallel enums `Type`
 and `Value`, and `NodeType`, a cell or a stream of a `Type`.
 

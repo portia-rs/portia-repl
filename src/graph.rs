@@ -35,12 +35,15 @@ use crate::route::{Key, Router};
 use crate::ty::{Node, NodeType, Type, Value};
 
 /// What a `def` asks the graph to build: a tree whose leaves are bindings,
-/// literals and parameters, and whose inner nodes are lifts and `defgraph`
-/// calls. A hold can only be the root.
+/// literals and parameters, and whose inner nodes are lifts, snapshots and
+/// `defgraph` calls. A hold can only be the root.
 #[derive(Debug)]
 pub enum Def {
     /// A function lifted over cells, each a definition of its own.
     Lift(Func, Vec<Def>),
+    /// A function of each of a stream's events and the values of cells: a
+    /// `snapshot`, or a `map` if there are none.
+    Snapshot(Func, Box<Def>, Vec<Def>),
     /// A stream held in a cell.
     Hold(Box<Def>, Initial),
     /// A `defgraph` called with arguments: each is built once, and the
@@ -77,9 +80,9 @@ impl Initial {
 }
 
 impl Def {
-    /// Builds the definition's node: a cell for each lift, its function and
-    /// each literal in it, and none for a binding it names. The cells under the
-    /// top one are plain, with no binding's switch: nothing names them, so
+    /// Builds the definition's node: one for each lift or snapshot, its
+    /// function and each literal in it, and none for a binding it names. The
+    /// nodes under the top one are plain, with no binding's switch: nothing names them, so
     /// nothing redefines them. It borrows the definition, which a command
     /// holds behind an `Rc`.
     pub fn build(&self, b: &mut BuildContext) -> Node {
@@ -108,6 +111,13 @@ impl Def {
                 let args = build_all(b, args, params);
                 let args: Vec<_> = args.into_iter().map(Node::cell).collect();
                 Node::Cell(lift(b, func, &args))
+            }
+            Def::Snapshot(func, stream, cells) => {
+                let func = b.constant(func.clone());
+                let stream = stream.build_with(b, params).stream();
+                let cells = build_all(b, cells, params);
+                let cells: Vec<_> = cells.into_iter().map(Node::cell).collect();
+                Node::Stream(snapshot(b, func, stream, &cells))
             }
             Def::Hold(stream, initial) => {
                 let stream = stream.build_with(b, params).stream();
@@ -149,6 +159,60 @@ fn lift(b: &mut BuildContext, func: Cell<Func>, args: &[Cell<Value>]) -> Cell<Va
             reason = "the checks give a lift one to five cells, as many as Portia's tuple lift takes besides the function"
         )]
         _ => unreachable!("portia-repl: a lift over {} cells", args.len()),
+    }
+}
+
+/// The function in `func` over each event and the values the cells had at
+/// the start of its transaction: one node, which only the stream fires.
+/// Portia's `snapshot` reads one cell and is no node of its own, so this
+/// chains one for each cell, gathering the values, and a last for the
+/// function.
+fn snapshot(
+    b: &mut BuildContext,
+    func: Cell<Func>,
+    stream: Shared<Value>,
+    cells: &[Cell<Value>],
+) -> Shared<Value> {
+    fn gather(mut args: Vec<Value>, value: &Value) -> Vec<Value> {
+        args.push(value.clone());
+        args
+    }
+    let call = |args: Vec<Value>, func: &Func| func.call(&args);
+    let args = stream.map(|event| vec![event]);
+    match *cells {
+        [] => args.snapshot(func, call).share(b),
+        [c1] => args.snapshot(c1, gather).snapshot(func, call).share(b),
+        [c1, c2] => args
+            .snapshot(c1, gather)
+            .snapshot(c2, gather)
+            .snapshot(func, call)
+            .share(b),
+        [c1, c2, c3] => args
+            .snapshot(c1, gather)
+            .snapshot(c2, gather)
+            .snapshot(c3, gather)
+            .snapshot(func, call)
+            .share(b),
+        [c1, c2, c3, c4] => args
+            .snapshot(c1, gather)
+            .snapshot(c2, gather)
+            .snapshot(c3, gather)
+            .snapshot(c4, gather)
+            .snapshot(func, call)
+            .share(b),
+        [c1, c2, c3, c4, c5] => args
+            .snapshot(c1, gather)
+            .snapshot(c2, gather)
+            .snapshot(c3, gather)
+            .snapshot(c4, gather)
+            .snapshot(c5, gather)
+            .snapshot(func, call)
+            .share(b),
+        #[expect(
+            clippy::unreachable,
+            reason = "the checks give a snapshot at most five cells, and a map none"
+        )]
+        _ => unreachable!("portia-repl: a snapshot of {} cells", cells.len()),
     }
 }
 

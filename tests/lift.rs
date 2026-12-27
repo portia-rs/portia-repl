@@ -106,7 +106,7 @@ fn each_refusal_of_a_lift_touches_nothing() {
             // A registry function runs inside a lift, never over cells.
             (
                 "(def w (add x 1))",
-                &["error: add is a function of values, and only a lift's fn can call it"],
+                &["error: add is a function of values, and only a fn can call it"],
             ),
             (
                 "(def w (lift (fn [a] (add a z)) x))",
@@ -120,23 +120,23 @@ fn each_refusal_of_a_lift_touches_nothing() {
             (
                 "(def w (lift (fn [a] (lift (fn [b] b) a)) x))",
                 &[
-                    "error: lift is a graph form, which builds cells, and a fn's body only computes a value",
+                    "error: lift is a graph form, which builds nodes, and a fn's body only computes a value",
                 ],
             ),
             (
                 "(def w (lift (fn [a] (twice a)) x))",
                 &[
-                    "error: twice is a defgraph, which builds cells, and a fn's body only computes a value",
+                    "error: twice is a defgraph, which builds nodes, and a fn's body only computes a value",
                 ],
             ),
-            // A fn lives only in a lift's function slot.
+            // A fn lives only in a combinator's function slot.
             (
                 "(def w (fn [a] a))",
-                &["error: a fn can only be a lift's function"],
+                &["error: a fn can only be the function of a lift, a map or a snapshot"],
             ),
             (
                 "(def w (lift (fn [a] (fn [b] b)) x))",
-                &["error: a fn can only be a lift's function"],
+                &["error: a fn can only be the function of a lift, a map or a snapshot"],
             ),
             (
                 "(def w (lift add x))",
@@ -169,7 +169,7 @@ fn each_refusal_of_a_lift_touches_nothing() {
             ),
             (
                 "(def w (lift (fn [a b] a) x))",
-                &["error: the fn takes 2 parameters, and the lift passes it 1 cells"],
+                &["error: the fn takes 2 parameters, and the lift passes it 1 cell"],
             ),
             // The cells are checked as any graph expression is.
             (

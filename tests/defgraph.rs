@@ -166,7 +166,7 @@ fn a_defgraph_is_checked_for_what_it_names_and_builds_nothing() {
             ),
             (
                 "(defgraph w [a] (add a 1))",
-                &["error: add is a function of values, and only a lift's fn can call it"],
+                &["error: add is a function of values, and only a fn can call it"],
             ),
             (
                 "(defgraph w [a n] (lift (fn [a] (add a n)) a))",

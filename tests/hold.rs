@@ -134,7 +134,7 @@ fn each_refusal_of_a_hold_touches_nothing() {
             (
                 "(def y (lift (fn [a] (hold a 0)) x))",
                 &[
-                    "error: hold is a graph form, which builds cells, and a fn's body only computes a value",
+                    "error: hold is a graph form, which builds nodes, and a fn's body only computes a value",
                 ],
             ),
             (
