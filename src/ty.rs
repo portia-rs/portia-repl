@@ -38,13 +38,14 @@ impl fmt::Display for Type {
 }
 
 impl Type {
-    /// The type called `name`, as `input` writes it. A new type goes in this
-    /// list too, and it's the one place here the compiler won't ask for it.
+    /// Every type. A new one goes here too, and it's the one place in this
+    /// module the compiler won't ask for it.
+    pub const ALL: [Type; 3] = [Type::Int, Type::Bool, Type::Str];
+
+    /// The type called `name`, as `input` writes it.
     #[must_use]
     pub fn named(name: &str) -> Option<Type> {
-        [Type::Int, Type::Bool, Type::Str]
-            .into_iter()
-            .find(|ty| ty.to_string() == name)
+        Type::ALL.into_iter().find(|ty| ty.to_string() == name)
     }
 }
 

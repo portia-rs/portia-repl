@@ -144,7 +144,7 @@ fn each_refusal_of_a_redefinition_touches_nothing() {
             ),
             (
                 "(defn up [] 1)",
-                &["error: up is (Int) -> Int, and 1 makes it () -> Int"],
+                &["error: up takes 1 parameter, and a redefinition can't make that 0"],
             ),
             (
                 "(defn up [(a Int)] (str a))",

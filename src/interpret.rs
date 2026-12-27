@@ -154,7 +154,7 @@ fn defgraph(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step>
     })))
 }
 
-/// `(defn f [(x Int)] (add x 1))`: a name for a function of values, which a
+/// `(defn f [x] (add x 1))`: a name for a function of values, which a
 /// `fn` or another `defn` can call. Of an existing `defn`, a new function,
 /// which its callers follow.
 fn defn(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step> {
@@ -164,7 +164,7 @@ fn defn(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step> {
         _ => None,
     };
     if let Some(defn) = bound {
-        let signed = check::defn(env, &defn.name, params, body)?;
+        let signed = check::defn(env, &defn.name, Some(defn), params, body)?;
         // The type stays, since callers were checked against it.
         if (&signed.types, signed.result) != (&defn.types, defn.result) {
             return Err(format!(
@@ -188,7 +188,7 @@ fn defn(env: &Env, name: &Form, params: &Form, body: &Form) -> Checked<Step> {
     if registry::named(name).next().is_some() {
         return Err(format!("{name} is a function in the registry"));
     }
-    let signed = check::defn(env, name, params, body)?;
+    let signed = check::defn(env, name, None, params, body)?;
     Ok(Step::Send(Command::Defn(NewDefn {
         name: name.to_string(),
         params: signed.params,

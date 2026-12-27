@@ -15,6 +15,7 @@ use std::collections::HashSet;
 use crate::env::{Binding, Defn, Env, Graphdef};
 use crate::func::{Expr, Func};
 use crate::graph::{Def, Initial, Lambda};
+use crate::infer::infer;
 use crate::read::Form;
 use crate::registry::{self, Function};
 use crate::ty::{Node, NodeType, Type, Value};
@@ -702,12 +703,40 @@ pub(crate) struct Signed {
     pub uses: Vec<String>,
 }
 
-/// Checks a `defn`'s parameters, `[(x Int) ...]`, and its body, as a fn's is
-/// checked, and that no call in it leads back to it. A cycle of functions'
+/// Checks a `defn`'s parameters, `[x (y Int) ...]`, and its body, as a fn's
+/// is checked, and that no call in it leads back to it. A cycle of functions'
 /// cells would be one no order can evaluate, like a cycle of bindings.
-pub(crate) fn defn(env: &Env, name: &str, params: &Form, body: &Form) -> Checked<Signed> {
-    let (params, types) = typed_params(params)?;
+///
+/// A parameter with no type written has the one it had, if `old` is what
+/// this redefines, and otherwise the one the body decides.
+pub(crate) fn defn(
+    env: &Env,
+    name: &str,
+    old: Option<&Defn>,
+    params: &Form,
+    body: &Form,
+) -> Checked<Signed> {
+    let (params, mut known) = params_and_types(params)?;
+    if let Some(old) = old {
+        if params.len() != old.types.len() {
+            return Err(format!(
+                "{name} takes {}, and a redefinition can't make that {}",
+                counted(old.types.len(), "parameter"),
+                params.len()
+            ));
+        }
+        for (known, &ty) in known.iter_mut().zip(&old.types) {
+            known.get_or_insert(ty);
+        }
+    }
     value_shape(env, body, &params, Slot::Defn(name))?;
+    let mut types = Vec::with_capacity(params.len());
+    for (param, possible) in params.iter().zip(infer(env, &params, &known, body)) {
+        let [ty] = possible.as_slice() else {
+            return Err(undecided(param, &possible));
+        };
+        types.push(*ty);
+    }
     let (result, lambda, callees) = lambda(env, body, &params, &types)?;
     let uses: Vec<String> = callees.iter().map(|defn| defn.name.clone()).collect();
     let calls = |name: &str| env.defn(name).map(|defn| defn.uses.as_slice());
@@ -723,34 +752,51 @@ pub(crate) fn defn(env: &Env, name: &str, params: &Form, body: &Form) -> Checked
     })
 }
 
-/// A vector of parameters, each a name and its type, as `(x Int)`.
-fn typed_params(params: &Form) -> Checked<(Vec<String>, Vec<Type>)> {
+/// Why a parameter needs its type written: the body allows each of these.
+fn undecided(param: &str, possible: &[Type]) -> String {
+    let written: Vec<String> = possible
+        .iter()
+        .map(|ty| format!("({param} {ty})"))
+        .collect();
+    let (last, rest) = written
+        .split_last()
+        .map_or(("", &[][..]), |(last, rest)| (last.as_str(), rest));
+    format!(
+        "nothing in the body decides the type of {param}: write it as {} or {last}",
+        rest.join(", ")
+    )
+}
+
+/// A vector of parameters, each a name, or a name and its type, as
+/// `(x Int)`.
+fn params_and_types(params: &Form) -> Checked<(Vec<String>, Vec<Option<Type>>)> {
     let Form::Vector(forms) = params else {
         return Err(format!("{params} is not a vector of parameters"));
     };
     let mut names = Vec::with_capacity(forms.len());
     let mut types = Vec::with_capacity(forms.len());
     for form in forms {
-        let pair = match form {
-            Form::List(pair) => pair.as_slice(),
-            Form::Symbol(name) if identifier(name) => {
+        let (name, ty) = match form {
+            Form::Symbol(_) => (form, None),
+            Form::List(pair) if matches!(pair.as_slice(), [Form::Symbol(_), _]) => {
+                let known = match &pair[1] {
+                    Form::Symbol(ty) => Type::named(ty),
+                    _ => None,
+                };
+                let ty = known.ok_or_else(|| {
+                    format!(
+                        "{} is not a type: a parameter is an Int, a Bool or a Str",
+                        pair[1]
+                    )
+                })?;
+                (&pair[0], Some(ty))
+            }
+            _ => {
                 return Err(format!(
-                    "{name} has no type: write ({name} Int), ({name} Bool) or ({name} Str)"
+                    "{form} is not a parameter: it's a name, or a name and a type, as (x Int)"
                 ));
             }
-            _ => &[],
         };
-        let [name @ Form::Symbol(_), ty] = pair else {
-            return Err(format!(
-                "{form} is not a parameter: it's a name and a type, as (x Int)"
-            ));
-        };
-        let known = match ty {
-            Form::Symbol(ty) => Type::named(ty),
-            _ => None,
-        };
-        let ty = known
-            .ok_or_else(|| format!("{ty} is not a type: a parameter is an Int, a Bool or a Str"))?;
         names.push(name.clone());
         types.push(ty);
     }

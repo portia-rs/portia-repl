@@ -10,16 +10,16 @@ use portia_repl::registry;
 const WORD_FOR_MOD_N: &str = "(defgraph word-for-mod-n [x n word] (lift (fn [x n word] (if (eq (mod x n) 0) word \"\")) x n word))";
 
 const COMMANDS: [&str; 10] = [
-    "(input name type)                     declare an input stream",
-    "(tick name ms)                        an `Int` stream a timer counts on, once every `ms`",
-    "(send name literal)                   send an event to an input stream",
-    "(def name expr)                       bind `name` to an expression, or rebind it",
-    "(defgraph name [param ...] expr)      name a piece of graph, built afresh at each call",
-    "(defn name [(param type) ...] expr)   name a function of values, for a `fn` to call",
-    "(watch name)                          print a cell's value now and at every step, or a stream's events",
-    "(unwatch name)                        stop printing a binding's value",
-    "(graph)                               list every defgraph, defn and binding",
-    "(help topic)                          this help",
+    "(input name type)                  declare an input stream",
+    "(tick name ms)                     an `Int` stream a timer counts on, once every `ms`",
+    "(send name literal)                send an event to an input stream",
+    "(def name expr)                    bind `name` to an expression, or rebind it",
+    "(defgraph name [param ...] expr)   name a piece of graph, built afresh at each call",
+    "(defn name [param ...] expr)       name a function of values, for a `fn` to call",
+    "(watch name)                       print a cell's value now and at every step, or a stream's events",
+    "(unwatch name)                     stop printing a binding's value",
+    "(graph)                            list every defgraph, defn and binding",
+    "(help topic)                       this help",
 ];
 
 const FNS: [&str; 26] = [

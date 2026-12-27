@@ -198,10 +198,12 @@ fn each_refusal_of_a_defn_touches_nothing() {
     transcript(
         &mut repl,
         &[
-            // Each parameter is a name and a type.
+            // Each parameter is a name, and a type if it needs one.
             (
                 "(defn f [a] a)",
-                &["error: a has no type: write (a Int), (a Bool) or (a Str)"],
+                &[
+                    "error: nothing in the body decides the type of a: write it as (a Int), (a Bool) or (a Str)",
+                ],
             ),
             (
                 "(defn f [(a Float)] a)",
@@ -209,11 +211,13 @@ fn each_refusal_of_a_defn_touches_nothing() {
             ),
             (
                 "(defn f [(a Int Int)] a)",
-                &["error: (a Int Int) is not a parameter: it's a name and a type, as (x Int)"],
+                &[
+                    "error: (a Int Int) is not a parameter: it's a name, or a name and a type, as (x Int)",
+                ],
             ),
             (
                 "(defn f [3] 3)",
-                &["error: 3 is not a parameter: it's a name and a type, as (x Int)"],
+                &["error: 3 is not a parameter: it's a name, or a name and a type, as (x Int)"],
             ),
             (
                 "(defn f [(a Int) (a Str)] a)",
