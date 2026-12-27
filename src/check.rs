@@ -56,7 +56,7 @@ pub(crate) fn shape(env: &Env, graph: &str, params: &[String], body: &Form) -> C
             } else if reads(function) {
                 return Err(only_initial(function));
             } else if let Some(combinator) = Combinator::named(function) {
-                applied(env, combinator, args, Some((graph, params)))?.args
+                applied(env, combinator, args, Place::Defgraph(graph, params))?.args
             } else {
                 graphdef(env, function, args.len())?;
                 args
@@ -183,7 +183,11 @@ pub(crate) fn check(env: &Env, definition: &Form, scope: Scope) -> Checked<(Node
     let (function, args) = head(definition, forms)?;
     if let Some(combinator) = Combinator::named(function) {
         // A defgraph's body passed `shape`, so its fns can't fail here.
-        let Applied { function, args } = applied(env, combinator, args, None)?;
+        let new = match scope {
+            Scope::Defining(name, _) => Some(name),
+            Scope::Top | Scope::Body(..) => None,
+        };
+        let Applied { function, args } = applied(env, combinator, args, Place::Def(new))?;
         let (types, mut defs) = check_all(env, args, scope)?;
         let types = values_of(combinator, args, &types)?;
         let (ty, func) = function.check(env, args, &types)?;
@@ -307,9 +311,16 @@ fn graphdef<'e>(env: &'e Env, function: &str, count: usize) -> Checked<&'e Graph
 
 const FN_SLOT: &str = "a fn can only be the function of a lift, map, snapshot, filter or merge";
 
-/// The name and parameters of the defgraph whose body is being checked, or
-/// `None` outside one.
-type Graph<'a> = Option<(&'a str, &'a [String])>;
+/// What a combinator is part of, which decides what the refusal of a cell in
+/// its fn says.
+#[derive(Clone, Copy)]
+enum Place<'a> {
+    /// A binding's definition. The name is a new hold's, which stands for a
+    /// cell in it before it's bound.
+    Def(Option<&'a str>),
+    /// The body of the defgraph with this name and these parameters.
+    Defgraph(&'a str, &'a [String]),
+}
 
 /// A form that applies a fn, in its first slot, to graph expressions.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -453,13 +464,12 @@ impl Slotted<'_> {
 /// arguments of `combinator`, and checks what can be checked without their
 /// types: that it takes that many, with at most [`MOST_CELLS`] cells, that
 /// the function has a parameter for each, and that a fn's body passes
-/// [`value_shape`]. `graph` is the defgraph
-/// whose body this is in, if it's in one.
+/// [`value_shape`].
 fn applied<'f>(
     env: &Env,
     combinator: Combinator,
     args: &'f [Form],
-    graph: Graph,
+    place: Place,
 ) -> Checked<Applied<'f>> {
     let name = combinator.name();
     let takes = || combinator.takes().to_string();
@@ -493,7 +503,7 @@ fn applied<'f>(
         {
             let (params, body) = (params_of(&forms[1])?, &forms[2]);
             counts("the fn", params.len())?;
-            value_shape(env, body, &params, Slot::Fn { combinator, graph })?;
+            value_shape(env, body, &params, Slot::Fn { combinator, place })?;
             Slotted::Fn(params, body)
         }
         _ => {
@@ -543,7 +553,7 @@ enum Slot<'a> {
     /// A fn, in a combinator that may be in a defgraph.
     Fn {
         combinator: Combinator,
-        graph: Graph<'a>,
+        place: Place<'a>,
     },
     /// The defn of this name.
     Defn(&'a str),
@@ -558,10 +568,15 @@ impl Slot<'_> {
         }
     }
 
+    /// Whether `name` is the new hold this is in, which is a cell here.
+    fn is_in(self, name: &str) -> bool {
+        matches!(self, Slot::Fn { place: Place::Def(Some(new)), .. } if new == name)
+    }
+
     /// Why the body can't name the cell `name`, and what to do.
     fn refuses(self, name: &str) -> String {
-        let (combinator, graph) = match self {
-            Slot::Fn { combinator, graph } => (combinator, graph),
+        let (combinator, place) = match self {
+            Slot::Fn { combinator, place } => (combinator, place),
             Slot::Defn(function) => {
                 return format!(
                     "{name} is a cell, and a defn sees only its parameters: \
@@ -576,9 +591,9 @@ impl Slot<'_> {
             Combinator::Snapshot => "the snapshot",
             Combinator::Filter => "the filter",
         };
-        match graph {
+        match place {
             // A defgraph's body can't name a binding either.
-            Some((graph, cells)) if !cells.iter().any(|cell| cell == name) => format!(
+            Place::Defgraph(graph, cells) if !cells.iter().any(|cell| cell == name) => format!(
                 "{name} is a cell, and a fn sees only its parameters: \
                  give {graph} a parameter for it, and pass that to {to}"
             ),
@@ -623,7 +638,9 @@ fn value_shape(env: &Env, body: &Form, params: &[String], slot: Slot) -> Checked
                 Slot::Defn(_) => "a defn",
             }
         )),
-        Form::Symbol(name) if env.binding(name).is_some() => Err(slot.refuses(name)),
+        Form::Symbol(name) if env.binding(name).is_some() || slot.is_in(name) => {
+            Err(slot.refuses(name))
+        }
         Form::Symbol(name) => Err(format!("{} has no parameter named {name}", slot.function())),
         Form::Vector(_) => Err(format!("{body} is not an expression")),
         Form::List(forms) => {

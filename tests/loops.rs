@@ -257,3 +257,40 @@ fn a_loop_that_reads_nothing_is_still_a_cycle() {
     assert_eq!(repl.live_nodes(), nodes);
     transcript(&mut repl, &[("(send s 5)", &["sum = 5"])]);
 }
+
+#[test]
+fn a_new_hold_named_in_a_fn_is_refused_as_the_cell_it_will_be() {
+    let mut repl = Repl::new();
+    transcript(
+        &mut repl,
+        &[
+            ("(input s Int)", &[]),
+            ("(def x 1)", &[]),
+            // The way to write an accumulator that doesn't work.
+            (
+                "(def n (hold (map (fn [e] (add e n)) s) 0))",
+                &["error: n is a cell, and a fn sees only its parameters: pass n to a snapshot"],
+            ),
+            (
+                "(def n (hold (snapshot (fn [e x] (add e n)) s x) 0))",
+                &["error: n is a cell, and a fn sees only its parameters: pass n to the snapshot"],
+            ),
+            (
+                "(def n (hold (filter (fn [e] (gt e n)) s) 0))",
+                &["error: n is a cell, and a fn sees only its parameters: pass n to the filter"],
+            ),
+            // However deep it is.
+            (
+                "(def n (hold (map (fn [e] e) (map (fn [e] (add e n)) s)) 0))",
+                &["error: n is a cell, and a fn sees only its parameters: pass n to a snapshot"],
+            ),
+            // A parameter of the same name is the parameter.
+            ("(def n (hold (snapshot (fn [e n] (add e n)) s n) 0))", &[]),
+            // Nothing else can name itself, so there it's only unknown.
+            (
+                "(def y (lift (fn [x] (add x y)) x))",
+                &["error: the fn has no parameter named y"],
+            ),
+        ],
+    );
+}
